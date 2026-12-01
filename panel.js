@@ -153,7 +153,7 @@ function pControl() {
 /* ---------- mapa en vivo ---------- */
 function estadoUbic(u) { if (!u) return ['off', 'Sin datos']; const s = (Date.now() - new Date(u.actualizado)) / 60000; return s < 3 ? ['', 'En línea'] : s < 20 ? ['amb', 'Sin señal hace ' + Math.round(s) + ' min'] : ['off', 'Última señal ' + hace(u.actualizado)]; }
 function pMapa() {
-  return `<div class="hdr"><h2>Mapa en vivo</h2><span class="small muted">Se actualiza solo. La ubicación la envía el celular del chofer mientras tiene el turno abierto.</span></div>
+  return `<div class="hdr"><h2>Mapa en vivo</h2><span class="small muted">Se actualiza solo. La ubicación la envía el celular del chofer mientras tiene el turno abierto.</span><button class="btn pri" style="margin-left:auto" data-a="abrirSitrack" title="Abre el portal de Sitrack. Se entra con el usuario y la contraseña de Sitrack.">Ver en Sitrack</button></div>
   <div class="mapwrap"><div id="map" role="application" aria-label="Mapa de vehículos"></div><div class="mlist" id="mlist"></div></div>`;
 }
 function mapaLista() {
@@ -360,6 +360,7 @@ const accPanel = {
   foto: d => verFoto(d.p, d.t),
   mas: () => { A.lim += 100; renderPanel(); },
   base: d => { A.base = d.b; localStorage.setItem('gtflota-base', d.b); renderPanel(); },
+  abrirSitrack: () => { if (window.GT && GT.abrirSitrack) GT.abrirSitrack(); else window.open('https://www.sitrack.com.ar/site5/mainframe/', '_blank', 'noopener'); },
   mapVeh: d => { A.selVeh = d.id; const u = A.ubic[d.id]; mapaLista(); if (u && A.map) { A.map.setView([u.lat, u.lng], 15); A.mk[d.id] && A.mk[d.id].openPopup(); } else toast('Este vehículo todavía no envió su ubicación.'); },
   recorridoHoy: d => recorridoHoy(d.id),
   aplicarPct: () => { const p = parseFloat(String($('#tpct').value).replace(',', '.')); if (!(p > -50 && p < 200 && p)) { toast('Ingresá un porcentaje válido.'); return; } guardarTarCampos(); const L = A.cat.tarifas.slice().sort((a, b) => b.desde.localeCompare(a.desde)), c = L[0], f = 1 + p / 100, r2 = x => Math.round(x * f * 100) / 100; A.tarEdit = { ...c, km: c.km.map(r2), hn: r2(c.hn), h50: r2(c.h50), h100: r2(c.h100), celulosa: r2(c.celulosa), piray: r2(c.piray), gestion: r2(c.gestion) }; renderPanel(); toast('Revisá los valores y guardá la nueva versión.'); },
