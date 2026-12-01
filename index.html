@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#2b2c2f">
+<title>GT Flota</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="base.css">
+</head>
+<body>
+<div id="app"></div>
+<div id="modal" hidden><div class="sheet" role="dialog" aria-modal="true"><div id="mbody"></div></div></div>
+<div id="toast" hidden></div>
+<div class="loading" id="loading" hidden><span id="loadingTxt">Cargando…</span></div>
+<script src="config.js"></script>
+<script src="logos.js"></script>
+<script src="lib/supabase.js"></script>
+<script src="lib/leaflet.js"></script>
+<script src="lib/jspdf.umd.min.js"></script>
+<script src="lib/jspdf.plugin.autotable.min.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script src="panel.js"></script>
+<script src="pdf.js"></script>
+<script>boot();</script>
+</body>
+</html>

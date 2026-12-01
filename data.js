@@ -1,0 +1,363 @@
+'use strict';
+/* GT Flota 1.0.0 · capa de datos.
+   SupaDB: servidor real (Supabase). DemoDB: datos de ejemplo guardados en el navegador. */
+
+const PIN_CLAVE = pin => 'GTF-' + pin + '-flota';
+const normPat = p => String(p || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const emailPatente = p => 'v-' + normPat(p) + '@gtflota.app';
+const uid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
+const clone = o => JSON.parse(JSON.stringify(o));
+
+function traducirError(e) {
+  const m = (e && (e.message || e.error_description || e.msg)) || String(e);
+  if (/turnos_un_abierto/.test(m)) return 'Ya hay un turno abierto para este vehículo.';
+  if (/vales_un_en_curso/.test(m)) return 'Ya hay un viaje en curso para este vehículo.';
+  if (/row-level security|permission denied/i.test(m)) return 'No tenés permiso para esta acción.';
+  if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'Sin conexión con el servidor. Revisá internet e intentá de nuevo.';
+  if (/turnos_check/.test(m)) return 'El kilometraje de cierre no puede ser menor al de inicio.';
+  if (/duplicate key.*patente/i.test(m)) return 'Ya existe un vehículo con esa patente.';
+  if (/duplicate key.*desde/i.test(m)) return 'Ya existe una tarifa con esa fecha de vigencia.';
+  if (/foreign key|violates.*constraint.*_fkey/i.test(m)) return 'No se puede eliminar porque tiene registros asociados (turnos, vales o cargas). Desactivalo en su lugar.';
+  return m;
+}
+
+/* ===================================================================== */
+class SupaDB {
+  constructor(url, key) {
+    this.demo = false; this.url = url; this.key = key; this.urls = {};
+    this.sb = supabase.createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'gtflota-auth' } });
+  }
+  _d(r) { if (r.error) throw new Error(traducirError(r.error)); return r.data; }
+  async _all(mk) {
+    const out = []; let i = 0;
+    for (;;) { const r = await mk().range(i, i + 999); const d = this._d(r); out.push(...d); if (d.length < 1000) break; i += 1000; }
+    return out;
+  }
+  async sesion() { const { data } = await this.sb.auth.getSession(); return data.session; }
+  async loginChofer(patente, pin) {
+    const { error } = await this.sb.auth.signInWithPassword({ email: emailPatente(patente), password: PIN_CLAVE(pin) });
+    if (error) throw new Error(/fetch|network/i.test(error.message) ? traducirError(error) : 'Patente o PIN incorrectos.');
+  }
+  async loginAdmin(email, password) {
+    const { error } = await this.sb.auth.signInWithPassword({ email, password });
+    if (error) throw new Error(/fetch|network/i.test(error.message) ? traducirError(error) : 'Correo o contraseña incorrectos.');
+  }
+  async logout() { await this.sb.auth.signOut(); }
+  async perfil() {
+    const { data: { user } } = await this.sb.auth.getUser();
+    if (!user) return null;
+    return this._d(await this.sb.from('perfiles').select('*').eq('id', user.id).maybeSingle());
+  }
+  async catalogos(rol) {
+    const f = t => this.sb.from(t).select('*');
+    if (rol !== 'admin') {
+      // Chofer: sin tarifas ni valores monetarios (el servidor tampoco se los entrega).
+      const [vehiculos, recorridos, servicios, config] = await Promise.all([
+        f('vehiculos').order('patente'), f('recorridos').eq('activo', true).order('orden').order('origen'),
+        this.sb.rpc('mi_servicio'), f('config')].map(p => p.then(r => this._d(r))));
+      const cfg = {}; config.forEach(c => cfg[c.clave] = c.valor);
+      return { vehiculos, recorridos, servicios, tarifas: [], config: cfg };
+    }
+    const [vehiculos, recorridos, servicios, tarifas, config] = await Promise.all([
+      f('vehiculos').order('patente'), f('recorridos').order('orden').order('origen'), f('servicios').order('empresa'),
+      f('tarifas').order('desde'), f('config')].map(p => p.then(r => this._d(r))));
+    const cfg = {}; config.forEach(c => cfg[c.clave] = c.valor);
+    return { vehiculos, recorridos, servicios, tarifas, config: cfg };
+  }
+  async periodo(desde, hasta) {
+    const q = `and(inicio.gte."${desde}",inicio.lt."${hasta}"),fin.is.null`;
+    const [turnos, vales, marcas, cargas, revisadas, checks] = await Promise.all([
+      this._all(() => this.sb.from('turnos').select('*').or(q).order('inicio')),
+      this._all(() => this.sb.from('vales').select('*').or(q).order('inicio')),
+      this._all(() => this.sb.from('marcas').select('*').gte('hora', desde).lt('hora', hasta).order('hora')),
+      this._all(() => this.sb.from('cargas').select('*').gte('hora', desde).lt('hora', hasta).order('hora')),
+      this._all(() => this.sb.from('alertas_revisadas').select('clave')),
+      this._all(() => this.sb.from('checks').select('*').gte('hora', desde).lt('hora', hasta).order('hora'))]);
+    return { turnos, vales, marcas, cargas, checks, revisadas: revisadas.map(r => r.clave) };
+  }
+  async miEstado(vid) {
+    const hoy = new Date(); hoy.setHours(0, 0, 0, 0); const h = hoy.toISOString();
+    const s = this.sb;
+    const [turno, cierre, vale, vales, cargas, marcas, ultimoCheck] = await Promise.all([
+      s.from('turnos').select('*').eq('vehiculo_id', vid).is('fin', null).maybeSingle(),
+      s.from('turnos').select('*').eq('vehiculo_id', vid).not('fin', 'is', null).order('fin', { ascending: false }).limit(1).maybeSingle(),
+      s.from('vales').select('*').eq('vehiculo_id', vid).is('fin', null).maybeSingle(),
+      s.from('vales').select('*').eq('vehiculo_id', vid).gte('inicio', h).order('inicio'),
+      s.from('cargas').select('*').eq('vehiculo_id', vid).gte('hora', h).order('hora'),
+      s.from('marcas').select('*').eq('vehiculo_id', vid).gte('hora', h).order('hora'),
+      s.from('checks').select('turno_laboral,km_service,km_proximo_service').eq('vehiculo_id', vid).order('hora', { ascending: false }).limit(1).maybeSingle()].map(p => p.then(r => this._d(r))));
+    return { turno, cierre, vale, ultimoCheck, hoy: { vales, cargas, marcas } };
+  }
+  async valesDeTurno(turnoId) { return this._d(await this.sb.from('vales').select('*').eq('turno_id', turnoId).order('inicio')); }
+  async abrirTurno(o) {
+    return this._d(await this.sb.rpc('abrir_turno', { p_vehiculo: o.vehiculo_id, p_odo: o.odo_ini, p_foto: o.foto_ini || null, p_lat: o.lat_ini ?? null, p_lng: o.lng_ini ?? null, p_check: o.check || null }));
+  }
+  async cerrarTurno(id, o) { return this._d(await this.sb.from('turnos').update(o).eq('id', id).select().single()); }
+  async iniciarVale(o) { return this._d(await this.sb.from('vales').insert(o).select().single()); }
+  async finalizarVale(id, o) { return this._d(await this.sb.from('vales').update(o).eq('id', id).select().single()); }
+  async marcar(o) { return this._d(await this.sb.from('marcas').insert(o).select().single()); }
+  async cargar(o) { return this._d(await this.sb.from('cargas').insert(o).select().single()); }
+  async subirFoto(vid, blob, tipo) {
+    const d = new Date(), path = `${vid}/${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}/${tipo}-${Date.now()}.jpg`;
+    this._d(await this.sb.storage.from('fotos').upload(path, blob, { contentType: 'image/jpeg', upsert: false }));
+    return path;
+  }
+  async fotoURL(path) {
+    if (!path) return null;
+    if (/^(data:|https?:)/.test(path)) return path;
+    const c = this.urls[path]; if (c && c.exp > Date.now()) return c.url;
+    const d = this._d(await this.sb.storage.from('fotos').createSignedUrl(path, 3600));
+    this.urls[path] = { url: d.signedUrl, exp: Date.now() + 3300e3 };
+    return d.signedUrl;
+  }
+  async registrarDispositivo() { return this._d(await this.sb.rpc('registrar_dispositivo')); }
+  async reportarUbicacion(token, lat, lng, vel, prec) {
+    return this._d(await this.sb.rpc('reportar_ubicacion', { p_token: token, p_lat: lat, p_lng: lng, p_vel: vel, p_prec: prec }));
+  }
+  async ubicaciones() { return this._d(await this.sb.from('ubicaciones').select('*')); }
+  async posiciones(vid, desde, hasta) {
+    return this._all(() => this.sb.from('posiciones').select('lat,lng,velocidad,hora').eq('vehiculo_id', vid).gte('hora', desde).lte('hora', hasta).order('hora'));
+  }
+  onUbicacion(cb) {
+    this.sb.channel('gt-ubic').on('postgres_changes', { event: '*', schema: 'public', table: 'ubicaciones' }, p => p.new && cb(p.new)).subscribe();
+  }
+  onCambios(cb) {
+    const ch = this.sb.channel('gt-cambios');
+    ['turnos', 'vales', 'cargas', 'marcas', 'checks'].forEach(t => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb(t)));
+    ch.subscribe();
+  }
+  async revisar(clave) { this._d(await this.sb.from('alertas_revisadas').upsert({ clave })); }
+  async choferes() { return this._d(await this.sb.from('perfiles').select('*').eq('rol', 'chofer')); }
+  async guardar(tabla, o) {
+    const { id, ...rest } = o;
+    return id ? this._d(await this.sb.from(tabla).update(rest).eq('id', id).select().maybeSingle()) || (() => { throw new Error('No se pudo guardar (sin permiso o ya no existe).'); })()
+              : this._d(await this.sb.from(tabla).insert(rest).select().single());
+  }
+  async guardarTarifa(t) { const { id, creado, ...rest } = t; return this._d(await this.sb.from('tarifas').insert(rest).select().single()); }
+  async guardarConfig(clave, valor) { this._d(await this.sb.from('config').upsert({ clave, valor })); }
+  async crearAccesoChofer(veh, pin) { this._d(await this.sb.rpc('admin_crear_chofer', { p_vehiculo: veh.id, p_pin: pin })); }
+  async borrarChofer(vid) { this._d(await this.sb.rpc('admin_borrar_chofer', { p_vehiculo: vid })); }
+  async borrar(tabla, id) { const d = this._d(await this.sb.from(tabla).delete().eq('id', id).select('id')); if (!d.length) throw new Error('No se pudo eliminar (sin permiso o ya no existe).'); }
+  async cambiarPin(vid, pin) { this._d(await this.sb.rpc('admin_cambiar_pin', { p_vehiculo: vid, p_pin: pin })); }
+}
+
+/* ===================================================================== */
+/*  Modo demo                                                             */
+/* ===================================================================== */
+const DEMO_CENTRO = [-26.02, -54.61];
+
+function demoSeed() {
+  let seed = 11; const r = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const pick = a => a[Math.floor(r() * a.length)], ri = (a, b) => a + Math.floor(r() * (b - a + 1));
+  const nombres = ['Ramón Benítez', 'Carlos Duarte', 'Miguel Ferreyra', 'Jorge Acosta', 'Luis Godoy', 'Raúl Sosa', 'Diego Ojeda', 'Walter Ríos', 'Hugo Martínez', 'Sergio Paredes', 'Néstor Vera', 'Pablo Romero', 'Daniel Cabrera', 'Oscar Núñez'];
+  const vehiculos = [['AF 214 KD', 'Fiat Cronos', 'auto', 'nafta', 13.5], ['AE 563 GH', 'Toyota Etios', 'auto', 'nafta', 14], ['AG 018 PB', 'Chevrolet Onix', 'auto', 'nafta', 14.5], ['AF 772 LM', 'Fiat Cronos', 'auto', 'nafta', 13.5], ['AE 905 RT', 'VW Virtus', 'auto', 'nafta', 13], ['AG 341 CX', 'Toyota Etios', 'auto', 'nafta', 14], ['AF 128 ZN', 'Renault Logan', 'auto', 'nafta', 12.5], ['AE 447 JS', 'Chevrolet Onix', 'auto', 'nafta', 14.5], ['AG 690 DW', 'Fiat Cronos', 'auto', 'nafta', 13.5], ['AF 853 QE', 'VW Virtus', 'auto', 'nafta', 13], ['AE 873 TR', 'Renault Master', 'combi', 'gasoil', 9], ['AG 102 PL', 'Mercedes Sprinter', 'combi', 'gasoil', 8.5], ['AD 556 MN', 'Mercedes OF 1721', 'colectivo', 'gasoil', 3.8], ['AB 390 FZ', 'Mercedes OF 1721', 'colectivo', 'gasoil', 3.8]]
+    .map((v, i) => ({ id: 'veh-' + (i + 1), patente: v[0], modelo: v[1], tipo: v[2], combustible: v[3], consumo_ref: v[4], chofer_nombre: nombres[i], activo: true }));
+  const recorridos = [['Base', 'Planta industrial', 32], ['Planta industrial', 'Base', 32], ['Base', 'Vivero forestal', 47], ['Planta industrial', 'Aeropuerto', 85], ['Planta industrial', 'Terminal de ómnibus', 28], ['Base', 'Oficinas', 12], ['Planta industrial', 'Hospital', 30], ['Vivero forestal', 'Planta industrial', 41]]
+    .map((x, i) => ({ id: 'rec-' + (i + 1), origen: x[0], destino: x[1], km: x[2], tipo: 'km', activo: true, orden: i }));
+  [['celulosa', 'Viaje corto', 'Celulosa', 6], ['piray', 'Viaje corto', 'Piray', 9], ['gestion', 'Gestión', 'Planta celulosa', 4]].forEach((x, i) => recorridos.push({ id: 'rec-c' + i, origen: x[1], destino: x[2], km: x[3], tipo: x[0], activo: true, orden: 90 + i }));
+  const servicios = [['Arauco', 'veh-11', 64, 1850000, 85000], ['Empresa B', 'veh-12', 52, 1600000, 70000], ['Empresa C', 'veh-13', 78, 2900000, 120000], ['Empresa D', 'veh-14', 70, 2650000, 110000]]
+    .map((s, i) => ({ id: 'srv-' + (i + 1), empresa: s[0], vehiculo_id: s[1], km_por_servicio: s[2], valor_mensual: s[3], valor_extra: s[4], activo: true }));
+  const tarifas = [{ id: 'tar-1', desde: '2023-06-01', nombre: 'Tarifa Tiemesmann junio 2023', oc: 'Remis PC 7300036522 y 7300035146', km: [287.89, 252.44, 225.89, 205.27, 188.69], hn: 1137.45, h50: 1589.94, h100: 2119.92, celulosa: 3397.29, piray: 1259.41, gestion: 1575.85 }];
+  const pas = ['M. Gómez', 'L. Pereyra', 'A. Silva', 'R. Fernández', 'J. López', 'P. Insaurralde', 'N. Benítez', 'G. Kowalski', 'S. Da Silva', 'F. Romero', 'E. Zarza', 'V. Morínigo'];
+  const est = ['YPF Ruta 12', 'Axion Centro', 'Shell Acceso Norte'];
+  const rkm = recorridos.filter(x => x.tipo === 'km'), rc = recorridos.filter(x => x.tipo !== 'km');
+  const turnos = [], vales = [], marcas = [], cargas = [], acc = {}, odo = {}, seen = {};
+  let nVale = 1040;
+  vehiculos.forEach(v => { acc[v.id] = 0; odo[v.id] = ri(40000, 160000); });
+  const ahora = new Date(), hoy0 = new Date(ahora); hoy0.setHours(0, 0, 0, 0);
+  const at = (dia, min) => { const d = new Date(dia); d.setMinutes(min); return d; };
+  const nowMin = ahora.getHours() * 60 + ahora.getMinutes();
+  for (let k = 34; k >= 0; k--) {
+    const dia = new Date(hoy0); dia.setDate(dia.getDate() - k);
+    const w = dia.getDay(), today = k === 0; if (w === 0) continue; const sat = w === 6;
+    vehiculos.forEach(v => {
+      if (v.tipo === 'auto') {
+        if (sat && r() > .25) return;
+        const hIni = sat ? ri(420, 480) : ri(355, 420);
+        if (today && nowMin < hIni + 20) return;
+        const gap = seen[v.id] && v.id === 'veh-9' && r() < .17 ? ri(18, 46) : 0; seen[v.id] = 1;
+        const odoIni = odo[v.id] + gap, dur = sat ? ri(240, 330) : (r() < .22 ? ri(515, 600) : ri(470, 490)), hFin = hIni + dur, tid = 'tur-' + uid();
+        let t = hIni + ri(10, 40), decl = 0;
+        for (;;) {
+          const rr = r() < .2 ? pick(rc) : pick(rkm), dd = Math.round(rr.km * 1.4) + ri(5, 15);
+          if (t + dd > hFin - 10 || (today && t + dd > nowMin - 5)) break;
+          const ps = new Set(); for (let j = ri(1, 4); j > 0; j--) ps.add(pick(pas));
+          vales.push({ id: nVale++, turno_id: tid, vehiculo_id: v.id, chofer_id: 'u-' + v.id, recorrido_id: rr.id, descripcion: rr.tipo === 'km' ? rr.origen + ' → ' + rr.destino : rr.origen + ' ' + rr.destino.toLowerCase(), tipo: rr.tipo, km: rr.km, pasajeros: [...ps], inicio: at(dia, t).toISOString(), fin: at(dia, t + dd).toISOString(), foto: r() < .95 ? 'demo:vale' : null, lat_ini: DEMO_CENTRO[0] + (r() - .5) * .06, lng_ini: DEMO_CENTRO[1] + (r() - .5) * .06, lat_fin: DEMO_CENTRO[0] + (r() - .5) * .06, lng_fin: DEMO_CENTRO[1] + (r() - .5) * .06 });
+          decl += rr.km; t += dd + ri(20, 90);
+        }
+        if (today && nowMin < hFin + 300) { turnos.push({ id: tid, vehiculo_id: v.id, chofer_id: 'u-' + v.id, inicio: at(dia, hIni).toISOString(), fin: null, odo_ini: odoIni, odo_fin: null, foto_ini: 'demo:tablero', foto_fin: null, gap }); odo[v.id] = odoIni + decl; return; }
+        let real = Math.round(decl * (1.05 + r() * .12)); if (v.id === 'veh-6' && r() < .3) real = Math.round(decl * (1.4 + r() * .3));
+        turnos.push({ id: tid, vehiculo_id: v.id, chofer_id: 'u-' + v.id, inicio: at(dia, hIni).toISOString(), fin: at(dia, hFin).toISOString(), odo_ini: odoIni, odo_fin: odoIni + real, foto_ini: 'demo:tablero', foto_fin: 'demo:tablero', gap });
+        odo[v.id] = odoIni + real; acc[v.id] += real + gap;
+        if (acc[v.id] >= ri(330, 420)) {
+          let lt = acc[v.id] / v.consumo_ref * (1 + (r() - .5) * .08); if (v.id === 'veh-6') lt *= 1.27;
+          cargas.push({ id: 'car-' + uid(), vehiculo_id: v.id, chofer_id: 'u-' + v.id, hora: at(dia, ri(hIni + 60, hFin - 30)).toISOString(), estacion: pick(est), litros: +lt.toFixed(1), importe: Math.round(lt * 1390), odometro: odoIni + Math.round(real / 2), foto: r() < .96 ? 'demo:ticket' : null });
+          acc[v.id] = 0;
+        }
+      } else if (!sat) {
+        const s = servicios.find(s => s.vehiculo_id === v.id), ts = [['Ingreso', 360], ['Salida', 780]]; if (!today && r() < .18) ts.push(['Extra', 1020]);
+        ts.forEach(([tu, m]) => { if (today && m > nowMin) return; marcas.push({ id: 'mar-' + uid(), servicio_id: s.id, vehiculo_id: v.id, chofer_id: 'u-' + v.id, tipo: tu, hora: at(dia, m).toISOString(), km: s.km_por_servicio }); });
+      }
+    });
+  }
+  const c6 = cargas.filter(c => c.vehiculo_id === 'veh-6'); if (c6[1]) { const d = new Date(c6[1].hora); d.setHours(21, 47); c6[1].hora = d.toISOString(); }
+  // Checks pre-uso de ejemplo, uno por turno
+  const ITEMS = ['exterior', 'limpia', 'espejos', 'neumaticos', 'luces', 'rastreo', 'extintor', 'triangulo', 'cinturones', 'apoyacabezas', 'chaleco', 'botiquin', 'kit'];
+  const OBS = { luces: 'Luz trasera izquierda quemada', neumaticos: 'Cubierta delantera gastada, próxima a cambiar', extintor: 'Extintor vencido', botiquin: 'Faltan gasas en el botiquín', exterior: 'Rayas en el paragolpes delantero' };
+  const svc = {}; const checks = turnos.map(t => {
+    const items = {}; ITEMS.forEach(k => items[k] = true); let obs = '';
+    if (r() < .08) { const k = pick(Object.keys(OBS)); items[k] = false; obs = OBS[k]; }
+    if (!svc[t.vehiculo_id]) { const base = Math.floor(t.odo_ini / 10000) * 10000; svc[t.vehiculo_id] = { km_service: base, km_proximo_service: base + (t.vehiculo_id === 'veh-3' ? Math.max(1000, t.odo_ini - base - 200) : 10000) }; }
+    return { id: 'chk-' + uid(), turno_id: t.id, vehiculo_id: t.vehiculo_id, chofer_id: t.chofer_id, hora: t.inicio, turno_laboral: '05 a 13 hs', km: t.odo_ini, ...svc[t.vehiculo_id], items, no_cumple: Object.values(items).filter(x => !x).length, observaciones: obs, foto: null };
+  });
+  const nombre = id => vehiculos.find(v => v.id === id).chofer_nombre;
+  [turnos, vales, marcas, cargas, checks].forEach(a => a.forEach(x => x.chofer_nombre = nombre(x.vehiculo_id)));
+  return { vehiculos, recorridos, servicios, tarifas, config: { umbral_diferencia: 25 }, turnos, vales, marcas, cargas, checks, revisadas: [], ubic: {}, pos: {}, nVale };
+}
+
+function demoFoto(tipo) {
+  const L = { vale: ['VALE FIRMADO', 'Foto de ejemplo (modo demo)', '', 'Firma del pasajero'], ticket: ['TICKET DE COMBUSTIBLE', 'Foto de ejemplo (modo demo)', 'Cuenta corriente empresa'], tablero: ['TABLERO', 'Foto de ejemplo (modo demo)', 'Odómetro'] }[tipo] || ['FOTO'];
+  const dark = tipo === 'tablero';
+  const tx = L.map((l, i) => `<text x="20" y="${44 + i * 30}" font-family="Arial" font-size="${i ? 16 : 20}" font-weight="${i ? 400 : 700}" fill="${dark ? '#f4f1e6' : '#222'}">${l}</text>`).join('');
+  const sign = tipo === 'vale' ? '<path d="M180 200c14-30 26 18 42-6s18 14 34-4 20 8 30-6" stroke="#1c3f94" stroke-width="2.5" fill="none"/>' : '';
+  return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 320 240"><rect width="320" height="240" fill="${dark ? '#1b2130' : '#fffdf4'}"/>${tx}${sign}</svg>`);
+}
+
+class DemoDB {
+  constructor() {
+    this.demo = true; this.k = 'gtflota-demo-v1'; this.ks = 'gtflota-demo-sesion'; this.cbU = []; this.cbC = [];
+    let s = null; try { s = JSON.parse(localStorage.getItem(this.k)); } catch (e) { }
+    this.s = s && s.vehiculos && s.checks ? s : demoSeed();
+    this._initPos(); this._save();
+    setInterval(() => this._tick(), 5000);
+  }
+  _save() { try { localStorage.setItem(this.k, JSON.stringify(this.s)); } catch (e) { } }
+  _emit() { this.cbC.forEach(f => f()); }
+  reiniciar() { this.s = demoSeed(); this._initPos(); this._save(); }
+  _initPos() {
+    const S = this.s; S.ubic = S.ubic || {}; S.pos = S.pos || {};
+    S.turnos.filter(t => !t.fin).forEach((t, i) => {
+      if (S.ubic[t.vehiculo_id]) return;
+      let lat = DEMO_CENTRO[0] + (Math.random() - .5) * .08, lng = DEMO_CENTRO[1] + (Math.random() - .5) * .08;
+      const pts = [], ini = new Date(t.inicio).getTime();
+      for (let x = ini; x < Date.now(); x += 120000) { lat += (Math.random() - .5) * .004; lng += (Math.random() - .5) * .004; pts.push({ lat, lng, velocidad: Math.round(20 + Math.random() * 60), hora: new Date(x).toISOString() }); }
+      S.pos[t.vehiculo_id] = pts.slice(-400);
+      S.ubic[t.vehiculo_id] = { vehiculo_id: t.vehiculo_id, lat, lng, velocidad: 45, precision: 8, actualizado: new Date(Date.now() - (i === 2 ? 9 * 60000 : 20000)).toISOString() };
+    });
+  }
+  _tick() {
+    const S = this.s;
+    S.turnos.filter(t => !t.fin).forEach((t, i) => {
+      if (i === 2) return; // uno queda "sin señal" para mostrar el estado
+      const u = S.ubic[t.vehiculo_id]; if (!u) return;
+      u.lat += (Math.random() - .5) * .0016; u.lng += (Math.random() - .5) * .0016; u.velocidad = Math.round(25 + Math.random() * 55); u.actualizado = new Date().toISOString();
+      (S.pos[t.vehiculo_id] = S.pos[t.vehiculo_id] || []).push({ lat: u.lat, lng: u.lng, velocidad: u.velocidad, hora: u.actualizado });
+      if (S.pos[t.vehiculo_id].length > 600) S.pos[t.vehiculo_id].shift();
+      this.cbU.forEach(f => f(clone(u)));
+    });
+  }
+  async sesion() { try { return JSON.parse(localStorage.getItem(this.ks)); } catch (e) { return null; } }
+  async loginChofer(patente, pin) {
+    const v = this.s.vehiculos.find(v => normPat(v.patente) === normPat(patente));
+    if (!v || pin !== '1234' || (this.s.sinAcceso || []).includes(v.id)) throw new Error('Patente o PIN incorrectos. En el modo demo el PIN es 1234.');
+    localStorage.setItem(this.ks, JSON.stringify({ rol: 'chofer', vehiculo_id: v.id }));
+  }
+  async loginAdmin(email, pass) {
+    if (!email || !pass) throw new Error('Completá correo y contraseña (en el modo demo sirve cualquiera).');
+    localStorage.setItem(this.ks, JSON.stringify({ rol: 'admin' }));
+  }
+  async logout() { localStorage.removeItem(this.ks); }
+  async perfil() {
+    const s = await this.sesion(); if (!s) return null;
+    if (s.rol === 'admin') return { id: 'admin', rol: 'admin', nombre: 'Beatriz (demo)' };
+    const v = this.s.vehiculos.find(v => v.id === s.vehiculo_id); if (!v) return null;
+    return { id: 'u-' + v.id, rol: 'chofer', nombre: v.chofer_nombre, vehiculo_id: v.id };
+  }
+  async catalogos(rol) {
+    const S = this.s;
+    if (rol !== 'admin') { const p = await this.perfil(); return clone({ vehiculos: S.vehiculos, recorridos: S.recorridos.filter(r => r.activo), servicios: S.servicios.filter(s => s.vehiculo_id === (p && p.vehiculo_id) && s.activo).map(s => ({ id: s.id, empresa: s.empresa, vehiculo_id: s.vehiculo_id, km_por_servicio: s.km_por_servicio, activo: s.activo })), tarifas: [], config: S.config }); }
+    return clone({ vehiculos: S.vehiculos, recorridos: S.recorridos, servicios: S.servicios, tarifas: S.tarifas, config: S.config });
+  }
+  async periodo(desde, hasta) {
+    const S = this.s, en = x => x >= desde && x < hasta;
+    return clone({ turnos: S.turnos.filter(t => en(t.inicio) || !t.fin), vales: S.vales.filter(v => en(v.inicio) || !v.fin), marcas: S.marcas.filter(m => en(m.hora)), cargas: S.cargas.filter(c => en(c.hora)), checks: S.checks.filter(c => en(c.hora)), revisadas: S.revisadas });
+  }
+  async miEstado(vid) {
+    const S = this.s, h = new Date(); h.setHours(0, 0, 0, 0); const hi = h.toISOString();
+    const cerr = S.turnos.filter(t => t.vehiculo_id === vid && t.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop() || null;
+    const uc = S.checks.filter(c => c.vehiculo_id === vid).sort((a, b) => a.hora.localeCompare(b.hora)).pop() || null;
+    return clone({ turno: S.turnos.find(t => t.vehiculo_id === vid && !t.fin) || null, cierre: cerr, vale: S.vales.find(v => v.vehiculo_id === vid && !v.fin) || null, ultimoCheck: uc,
+      hoy: { vales: S.vales.filter(v => v.vehiculo_id === vid && v.inicio >= hi), cargas: S.cargas.filter(c => c.vehiculo_id === vid && c.hora >= hi), marcas: S.marcas.filter(m => m.vehiculo_id === vid && m.hora >= hi) } });
+  }
+  async valesDeTurno(id) { return clone(this.s.vales.filter(v => v.turno_id === id)); }
+  async abrirTurno(o) {
+    const S = this.s;
+    if (S.turnos.some(t => t.vehiculo_id === o.vehiculo_id && !t.fin)) throw new Error('Ya hay un turno abierto para este vehículo.');
+    const u = S.turnos.filter(t => t.vehiculo_id === o.vehiculo_id && t.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop();
+    if (u && o.odo_ini < u.odo_fin) throw new Error(`El kilometraje (${o.odo_ini}) no puede ser menor al del último cierre (${u.odo_fin}).`);
+    const { check, ...resto } = o, nom = (S.vehiculos.find(v => v.id === o.vehiculo_id) || {}).chofer_nombre;
+    const t = { id: 'tur-' + uid(), inicio: new Date().toISOString(), fin: null, odo_fin: null, foto_fin: null, ...resto, chofer_nombre: nom, gap: u ? o.odo_ini - u.odo_fin : 0 };
+    S.turnos.push(t);
+    if (check) { const items = check.items || {}; S.checks.push({ id: 'chk-' + uid(), turno_id: t.id, vehiculo_id: o.vehiculo_id, chofer_id: o.chofer_id, chofer_nombre: nom, hora: t.inicio, turno_laboral: check.turno_laboral || '', km: o.odo_ini, km_service: check.km_service ? Number(check.km_service) : null, km_proximo_service: check.km_proximo_service ? Number(check.km_proximo_service) : null, items, no_cumple: Object.values(items).filter(x => x === false).length, observaciones: check.observaciones || '', foto: check.foto || null }); }
+    S.ubic[o.vehiculo_id] = { vehiculo_id: o.vehiculo_id, lat: o.lat_ini || DEMO_CENTRO[0], lng: o.lng_ini || DEMO_CENTRO[1], velocidad: 0, precision: 10, actualizado: new Date().toISOString() };
+    this._save(); this._emit(); return clone(t);
+  }
+  async cerrarTurno(id, o) {
+    const t = this.s.turnos.find(t => t.id === id);
+    if (o.odo_fin < t.odo_ini) throw new Error('El kilometraje de cierre no puede ser menor al de inicio.');
+    Object.assign(t, o); this._save(); this._emit(); return clone(t);
+  }
+  async iniciarVale(o) {
+    if (this.s.vales.some(v => v.vehiculo_id === o.vehiculo_id && !v.fin)) throw new Error('Ya hay un viaje en curso para este vehículo.');
+    const v = { id: this.s.nVale++, inicio: new Date().toISOString(), fin: null, foto: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o };
+    this.s.vales.push(v); this._save(); this._emit(); return clone(v);
+  }
+  async finalizarVale(id, o) { const v = this.s.vales.find(v => v.id === id); Object.assign(v, o); this._save(); this._emit(); return clone(v); }
+  async marcar(o) { const m = { id: 'mar-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o }; this.s.marcas.push(m); this._save(); this._emit(); return clone(m); }
+  async cargar(o) { const c = { id: 'car-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o }; this.s.cargas.push(c); this._save(); this._emit(); return clone(c); }
+  async subirFoto(vid, blob) { return new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); }); }
+  async fotoURL(path) { if (!path) return null; if (path.startsWith('demo:')) return demoFoto(path.slice(5)); return path; }
+  async registrarDispositivo() { return 'demo-token'; }
+  async reportarUbicacion() { }
+  async ubicaciones() { return clone(Object.values(this.s.ubic)); }
+  async posiciones(vid, desde, hasta) {
+    const p = (this.s.pos[vid] || []).filter(x => x.hora >= desde && x.hora <= hasta);
+    if (p.length > 1) return clone(p);
+    // Recorrido simulado para viajes viejos del modo demo
+    const a = new Date(desde).getTime(), b = new Date(hasta).getTime(), n = Math.max(6, Math.min(40, Math.round((b - a) / 120000)));
+    let h = 0; for (const c of vid + desde) h = (h * 31 + c.charCodeAt(0)) | 0;
+    const rnd = () => { h = (h * 1103515245 + 12345) | 0; return ((h >>> 8) & 0xffff) / 65536; };
+    let lat = DEMO_CENTRO[0] + (rnd() - .5) * .06, lng = DEMO_CENTRO[1] + (rnd() - .5) * .06; const dl = (rnd() - .5) * .006, dg = (rnd() - .5) * .006; const out = [];
+    for (let i = 0; i < n; i++) { lat += dl + (rnd() - .5) * .002; lng += dg + (rnd() - .5) * .002; out.push({ lat, lng, velocidad: 40 + Math.round(rnd() * 40), hora: new Date(a + (b - a) * i / (n - 1)).toISOString() }); }
+    return out;
+  }
+  onUbicacion(cb) { this.cbU.push(cb); }
+  onCambios(cb) { this.cbC.push(cb); }
+  async revisar(clave) { if (!this.s.revisadas.includes(clave)) this.s.revisadas.push(clave); this._save(); }
+  async choferes() { const sa = this.s.sinAcceso || []; return this.s.vehiculos.filter(v => !sa.includes(v.id)).map(v => ({ id: 'u-' + v.id, rol: 'chofer', nombre: v.chofer_nombre, vehiculo_id: v.id })); }
+  async guardar(tabla, o) {
+    const arr = this.s[tabla];
+    if (tabla === 'vehiculos' && arr.some(v => v.id !== o.id && normPat(v.patente) === normPat(o.patente))) throw new Error('Ya existe un vehículo con esa patente.');
+    if (o.id != null) { const x = arr.find(x => String(x.id) === String(o.id)); if (!x) throw new Error('No se pudo guardar (ya no existe).'); Object.assign(x, o, ['turnos', 'vales', 'cargas', 'marcas', 'checks'].includes(tabla) ? { editado: new Date().toISOString() } : {}); o = x; }
+    else { o = { ...o, id: tabla.slice(0, 3) + '-' + uid() }; arr.push(o); }
+    if (tabla === 'turnos') this._gaps(o.vehiculo_id);
+    this._save(); this._emit(); return clone(o);
+  }
+  _gaps(vid) { const ts = this.s.turnos.filter(t => t.vehiculo_id === vid).sort((a, b) => a.inicio.localeCompare(b.inicio)); ts.forEach((t, i) => { const p = ts[i - 1]; t.gap = p && p.odo_fin != null ? Math.max(0, t.odo_ini - p.odo_fin) : 0; }); }
+  async borrar(tabla, id) {
+    const S = this.s, arr = S[tabla], i = arr.findIndex(x => String(x.id) === String(id)); if (i < 0) throw new Error('Ya no existe.');
+    if (tabla === 'vehiculos' && ['turnos', 'vales', 'cargas', 'marcas'].some(t => S[t].some(x => x.vehiculo_id === id))) throw new Error('No se puede eliminar porque tiene registros asociados (turnos, vales o cargas). Desactivalo en su lugar.');
+    const [x] = arr.splice(i, 1);
+    if (tabla === 'turnos') { S.checks = S.checks.filter(c => c.turno_id !== id); S.vales.forEach(v => { if (v.turno_id === id) v.turno_id = null; }); this._gaps(x.vehiculo_id); }
+    this._save(); this._emit();
+  }
+  async borrarChofer(vid) { const v = this.s.vehiculos.find(v => v.id === vid); if (v) v.chofer_nombre = ''; (this.s.sinAcceso = this.s.sinAcceso || []).push(vid); this._save();
+  }
+  async guardarTarifa(t) {
+    if (this.s.tarifas.some(x => x.desde === t.desde)) throw new Error('Ya existe una tarifa con esa fecha de vigencia.');
+    const n = { ...t, id: 'tar-' + uid() }; this.s.tarifas.push(n); this.s.tarifas.sort((a, b) => a.desde.localeCompare(b.desde)); this._save(); return clone(n);
+  }
+  async guardarConfig(clave, valor) { this.s.config[clave] = valor; this._save(); }
+  async crearAccesoChofer(veh) { const sa = this.s.sinAcceso || []; if (!sa.includes(veh.id)) throw new Error('Ese vehículo ya tiene un acceso de chofer. Usá "Cambiar PIN".'); this.s.sinAcceso = sa.filter(x => x !== veh.id); this._save(); }
+  async cambiarPin() { /* En el modo demo todos los PIN son 1234 */ }
+}

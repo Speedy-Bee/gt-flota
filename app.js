@@ -1,0 +1,359 @@
+'use strict';
+/* GT Flota 1.0.0 · núcleo, login y app del chofer */
+
+const VERSION = (window.GT_CONFIG && GT_CONFIG.version) || '1.0.0';
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nf = (n, d = 0) => Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const money = n => '$ ' + nf(n, 2);
+const pad = n => String(n).padStart(2, '0');
+const fFecha = d => { const x = new Date(d); return pad(x.getDate()) + '/' + pad(x.getMonth() + 1); };
+const fFechaL = d => { const x = new Date(d); return pad(x.getDate()) + '/' + pad(x.getMonth() + 1) + '/' + x.getFullYear(); };
+const fHora = d => { if (!d) return ''; const x = new Date(d); return pad(x.getHours()) + ':' + pad(x.getMinutes()); };
+const diaKey = d => { const x = new Date(d); return x.getFullYear() + '-' + pad(x.getMonth() + 1) + '-' + pad(x.getDate()); };
+const PLATE = (p, big) => `<span class="plate${big ? ' big' : ''}">${esc(p)}</span>`;
+const ODO = n => `<span class="odo">${nf(n)}</span>`;
+const CORTO = { celulosa: 'Viaje corto celulosa', piray: 'Viaje corto Piray', gestion: 'Gestión planta celulosa' };
+const CHECK_ITEMS = [['exterior', 'Verificación exterior'], ['limpia', 'Limpiaparabrisas y escobillas (delantera y trasera)'], ['espejos', 'Espejos retrovisores'], ['neumaticos', 'Estado de neumáticos'], ['luces', 'Funcionamiento de luces'], ['rastreo', 'Sistema de rastreo satelital (GPS/GPRS)'], ['extintor', 'Extintor ABC (operativo, fecha vigente)'], ['triangulo', 'Triángulo de seguridad (balizas portátiles)'], ['cinturones', 'Cinturones de seguridad'], ['apoyacabezas', 'Apoyacabezas en plazas habilitadas'], ['chaleco', 'Chaleco reflectante / EPP'], ['botiquin', 'Botiquín de primeros auxilios (elementos y vencimiento)'], ['kit', 'Kit de ruedas (auxilio, criquet, llave)']];
+const TURNOS_LAB = ['05 a 13 hs', '13 a 21 hs', '14 a 22 hs', '07:30 a 16:30 hs', '05 a 09 hs y 17 a 21 hs (turno cortado)', 'Otro (aclarar en observaciones)'];
+const recNombre = r => !r ? '' : r.tipo === 'km' ? `${r.origen} → ${r.destino}` : (CORTO[r.tipo] || r.origen + ' ' + r.destino);
+const hace = d => { const s = (Date.now() - new Date(d)) / 1000; if (s < 60) return 'hace ' + Math.max(1, Math.round(s)) + ' s'; if (s < 3600) return 'hace ' + Math.round(s / 60) + ' min'; if (s < 86400) return 'hace ' + Math.round(s / 3600) + ' h'; return fFecha(d) + ' ' + fHora(d); };
+
+const A = { db: null, perfil: null, cat: null, tmp: {}, pant: 'home', busy: false };
+const V = id => A.cat.vehiculos.find(v => v.id === id) || { patente: '¿?', modelo: '', chofer_nombre: '', tipo: 'auto', combustible: 'nafta', consumo_ref: 13 };
+const R = id => A.cat.recorridos.find(r => r.id === id);
+const SV = id => A.cat.servicios.find(s => s.id === id);
+
+function toast(t, ms = 3600) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, ms); }
+function cargando(on, txt) { $('#loading').hidden = !on; if (txt) $('#loadingTxt').textContent = txt; }
+function modal(html) { $('#mbody').innerHTML = html; $('#modal').hidden = false; }
+function cerrarModal() { $('#modal').hidden = true; $('#mbody').innerHTML = ''; }
+async function ocupado(fn, txt) {
+  if (A.busy) return; A.busy = true; cargando(true, txt || 'Guardando…');
+  try { return await fn(); } catch (e) { toast(traducirError(e), 5000); console.error(e); } finally { A.busy = false; cargando(false); }
+}
+
+/* Tablas apiladas en el celular: cada celda muestra el título de su columna. */
+new MutationObserver(() => { for (const c of document.querySelectorAll('.stack td:not([data-l])')) { let i = 0, p = c; while ((p = p.previousElementSibling)) i += p.colSpan; const t = c.closest('table'); c.dataset.l = (t.tHead && t.tHead.rows[0].cells[i] ? t.tHead.rows[0].cells[i].textContent : ''); } }).observe(document.documentElement, { childList: true, subtree: true });
+
+/* ---------- configuración del servidor ---------- */
+function leerConfig() {
+  const c = window.GT_CONFIG || {};
+  let l = {}; try { l = JSON.parse(localStorage.getItem('gtflota-config') || '{}'); } catch (e) { }
+  return { url: c.supabaseUrl || l.url || '', key: c.supabaseAnonKey || l.key || '' };
+}
+const esDemo = () => location.hash === '#demo' || localStorage.getItem('gtflota-modo') === 'demo';
+
+async function boot() {
+  const cfg = leerConfig();
+  try {
+    if (esDemo()) A.db = new DemoDB();
+    else if (cfg.url && cfg.key) A.db = new SupaDB(cfg.url, cfg.key);
+    else return pantallaConfig();
+    const s = await A.db.sesion();
+    if (!s) return pantallaLogin();
+    await entrar();
+  } catch (e) { console.error(e); toast(traducirError(e), 6000); pantallaLogin(); }
+}
+
+function pantallaConfig() {
+  $('#app').innerHTML = `<div class="login"><form class="login-card" id="fcfg">
+    <div class="brand">${GT_LOGO}</div>
+    <h2 style="font-size:22px">Conectar con el servidor</h2>
+    <p class="small muted">Datos de Supabase: Project Settings → API. Se cargan una sola vez en este equipo.</p>
+    <label class="field"><span>Project URL</span><input id="curl" placeholder="https://xxxx.supabase.co" autocomplete="off" required></label>
+    <label class="field"><span>Clave pública (anon public)</span><input id="ckey" autocomplete="off" required></label>
+    <button class="big-btn" type="submit">Guardar y continuar</button>
+    <p class="err" id="cerr"></p>
+    <div class="login-foot"><a href="#demo" id="lnkDemo">Probar en modo demo</a> · versión ${VERSION}</div></form></div>`;
+  $('#fcfg').onsubmit = e => {
+    e.preventDefault();
+    const url = $('#curl').value.trim().replace(/\/+$/, ''), key = $('#ckey').value.trim();
+    if (!/^https:\/\/.+/.test(url)) { $('#cerr').textContent = 'La URL tiene que empezar con https://'; return; }
+    localStorage.setItem('gtflota-config', JSON.stringify({ url, key })); localStorage.removeItem('gtflota-modo'); boot();
+  };
+  $('#lnkDemo').onclick = e => { e.preventDefault(); localStorage.setItem('gtflota-modo', 'demo'); boot(); };
+}
+
+/* ---------- login ---------- */
+function pantallaLogin(modo) {
+  modo = modo || localStorage.getItem('gtflota-ultimo-modo') || 'chofer';
+  const pat = localStorage.getItem('gtflota-patente') || '';
+  $('#app').innerHTML = `<div class="login"><form class="login-card" id="flog" novalidate>
+    <div class="brand">${GT_LOGO}</div>
+    <div class="seg" role="tablist"><button type="button" data-m="chofer" aria-pressed="${modo === 'chofer'}">Chofer</button><button type="button" data-m="admin" aria-pressed="${modo === 'admin'}">Administración</button></div>
+    ${modo === 'chofer' ? `
+      <label class="field"><span>Patente</span><input id="lpat" autocomplete="username" autocapitalize="characters" value="${esc(pat)}" placeholder="AF 214 KD"></label>
+      <label class="field"><span>PIN</span><input id="lpin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" maxlength="8"></label>`
+    : `
+      <label class="field"><span>Correo</span><input id="lmail" type="email" autocomplete="username"></label>
+      <label class="field"><span>Contraseña</span><input id="lpass" type="password" autocomplete="current-password"></label>`}
+    <button class="big-btn" type="submit">Ingresar</button>
+    <p class="err" id="lerr"></p>
+    <div class="login-foot">${A.db && A.db.demo ? 'Modo demo: PIN 1234 · <a href="#" id="salirDemo">salir del modo demo</a>' : 'GT Flota ' + VERSION}</div></form></div>`;
+  document.querySelectorAll('.seg button').forEach(b => b.onclick = () => pantallaLogin(b.dataset.m));
+  const sd = $('#salirDemo'); if (sd) sd.onclick = e => { e.preventDefault(); localStorage.removeItem('gtflota-modo'); if (location.hash === '#demo') history.replaceState(null, '', location.pathname); boot(); };
+  $('#flog').onsubmit = async e => {
+    e.preventDefault(); $('#lerr').textContent = '';
+    try {
+      cargando(true, 'Ingresando…');
+      if (modo === 'chofer') {
+        const p = $('#lpat').value.trim().toUpperCase(), pin = $('#lpin').value.trim();
+        if (!p || !/^\d{4,8}$/.test(pin)) throw new Error('Completá la patente y un PIN de 4 a 8 números.');
+        await A.db.loginChofer(p, pin); localStorage.setItem('gtflota-patente', p);
+        localStorage.removeItem('gtflota-token');
+      } else {
+        await A.db.loginAdmin($('#lmail').value.trim(), $('#lpass').value);
+      }
+      localStorage.setItem('gtflota-ultimo-modo', modo);
+      await entrar();
+    } catch (err) { $('#lerr').textContent = traducirError(err); } finally { cargando(false); }
+  };
+}
+
+async function entrar() {
+  A.perfil = await A.db.perfil();
+  if (!A.perfil) { await A.db.logout(); pantallaLogin(); toast('Tu usuario no tiene un perfil asignado. Pedile a administración que lo configure.', 6000); return; }
+  A.cat = await A.db.catalogos(A.perfil.rol);
+  if (A.perfil.rol === 'admin') return iniciarPanel();
+  if (!A.perfil.vehiculo_id) { await A.db.logout(); pantallaLogin(); toast('Tu acceso no tiene un vehículo asignado.', 6000); return; }
+  iniciarChofer();
+}
+async function salir() {
+  detenerUbicacion();
+  try { await A.db.logout(); } catch (e) { }
+  location.hash = ''; A.perfil = null; pantallaLogin();
+}
+
+/* ---------- fotos ---------- */
+function leerFoto(file) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => { const im = new Image(); im.onload = () => { const k = Math.min(1, 1024 / Math.max(im.width, im.height)), cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); const url = cv.toDataURL('image/jpeg', .7); cv.toBlob(b => res({ blob: b, url }), 'image/jpeg', .7); }; im.onerror = () => rej(new Error('No se pudo leer la imagen.')); im.src = fr.result; };
+    fr.onerror = () => rej(new Error('No se pudo leer la imagen.')); fr.readAsDataURL(file);
+  });
+}
+async function subirTmpFoto(tipo, key) { const f = A.tmp[key || 'foto']; if (!f) return null; return A.db.subirFoto(A.perfil.vehiculo_id, f.blob, tipo); }
+async function verFoto(path, titulo) {
+  if (!path) { toast('No hay foto.'); return; }
+  cargando(true, 'Abriendo foto…');
+  try { const u = await A.db.fotoURL(path); modal(`<img src="${esc(u)}" alt="${esc(titulo || 'Foto')}"><p>${esc(titulo || '')}</p><button class="btn p" data-cerrar style="width:100%">Cerrar</button>`); }
+  catch (e) { toast(traducirError(e)); } finally { cargando(false); }
+}
+
+/* ---------- ubicación ---------- */
+async function ubicAhora() {
+  if (window.GT && GT.ubicacion) { try { const j = JSON.parse(GT.ubicacion() || 'null'); if (j && j.lat) return j; } catch (e) { } }
+  return new Promise(res => {
+    if (!navigator.geolocation) return res(null);
+    navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude }), () => res(null), { timeout: 6000, maximumAge: 60000, enableHighAccuracy: true });
+  });
+}
+async function tokenDispositivo() {
+  let t = localStorage.getItem('gtflota-token');
+  if (!t) { t = await A.db.registrarDispositivo(); localStorage.setItem('gtflota-token', t); }
+  return t;
+}
+async function iniciarUbicacion() {
+  if (A.db.demo) { A.gpsOn = true; return; }
+  try {
+    const token = await tokenDispositivo(), cfg = leerConfig();
+    if (window.GT && GT.iniciarUbicacion) { GT.iniciarUbicacion(JSON.stringify({ url: cfg.url, key: cfg.key, token, patente: V(A.perfil.vehiculo_id).patente })); A.gpsOn = true; return; }
+    if (!navigator.geolocation || A.watch != null) return;
+    let ultimo = 0;
+    A.watch = navigator.geolocation.watchPosition(p => {
+      A.gpsOn = true; if (Date.now() - ultimo < 25000) return; ultimo = Date.now();
+      A.db.reportarUbicacion(token, p.coords.latitude, p.coords.longitude, p.coords.speed != null ? p.coords.speed * 3.6 : null, p.coords.accuracy).catch(e => console.warn(e));
+    }, () => { A.gpsOn = false; }, { enableHighAccuracy: true, maximumAge: 15000 });
+  } catch (e) { console.warn(e); toast('No se pudo activar la ubicación: ' + traducirError(e)); }
+}
+function detenerUbicacion() {
+  A.gpsOn = false;
+  if (window.GT && GT.detenerUbicacion) { try { GT.detenerUbicacion(); } catch (e) { } }
+  if (A.watch != null && navigator.geolocation) { navigator.geolocation.clearWatch(A.watch); A.watch = null; }
+}
+
+/* =====================================================================
+   App del chofer
+   ===================================================================== */
+async function iniciarChofer() {
+  A.vid = A.perfil.vehiculo_id; A.pant = 'home'; A.tmp = {};
+  const v = V(A.vid);
+  $('#app').innerHTML = `<div class="ch"><div class="ptop"><div class="pb">${GT_MINI}<span>${esc(v.patente)}</span></div><button id="btnSalir">Salir</button></div><div class="pbody" id="pbody"></div></div>`;
+  $('#btnSalir').onclick = () => { if (A.est && A.est.turno) { modal(`<h3>¿Salir con el turno abierto?</h3><p>El turno sigue abierto y se deja de enviar la ubicación. Podés volver a entrar después para cerrarlo.</p><div class="rowacts"><button class="btn" data-cerrar>Cancelar</button><button class="btn p" id="okSalir">Salir</button></div>`); $('#okSalir').onclick = () => { cerrarModal(); salir(); }; } else salir(); };
+  await recargarChofer();
+  if (A.est.turno) iniciarUbicacion();
+  clearInterval(A.chTimer); A.chTimer = setInterval(() => { if (A.pant === 'home' && $('#pbody')) renderChofer(); }, 30000);
+}
+async function recargarChofer() {
+  try { A.est = await A.db.miEstado(A.vid); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [] } }; }
+  renderChofer();
+}
+function campoFoto(label, req, key) {
+  key = key || 'foto'; const f = A.tmp[key];
+  return `<div class="field"><span>${label}</span><label class="photo-drop">${f ? `<img src="${f.url}" alt="Foto cargada">` : 'Tocá para sacar o elegir una foto'}<input type="file" accept="image/*" capture="environment" id="${key}" data-key="${key}"></label></div>`;
+}
+function guardarCampos() { document.querySelectorAll('#pbody input:not([type=file]),#pbody textarea,#pbody select').forEach(el => { if (el.id) A.tmp[el.id] = el.value; }); }
+const tv = id => esc(A.tmp[id] ?? '');
+function irA(p) { if (A.pant !== p) A.tmp = {}; A.pant = p; renderChofer(); window.scrollTo(0, 0); }
+
+function renderChofer() {
+  const v = V(A.vid), auto = v.tipo === 'auto', E = A.est, tu = E.turno, cu = E.vale, p = A.pant;
+  const back = '<button class="link" data-ch="home">← Volver</button>';
+  let h = '';
+  if (p === 'home') {
+    const it = [...E.hoy.vales.map(x => [x.inicio, `${fHora(x.inicio)} ${esc(x.descripcion)}`, x.fin ? (x.foto ? '<span class="tag ok">Con foto</span>' : '<span class="tag w">Sin foto</span>') : '<span class="tag p">En curso</span>']),
+      ...E.hoy.marcas.map(x => [x.hora, `${fHora(x.hora)} ${esc(x.tipo)}`, '<span class="tag ok">Registrado</span>']),
+      ...E.hoy.cargas.map(x => [x.hora, `${fHora(x.hora)} Combustible ${nf(x.litros, 1)} L`, x.foto ? '<span class="tag ok">Con ticket</span>' : '<span class="tag w">Sin ticket</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
+    h = `<p style="margin:0 0 6px">Hola, <strong>${esc((v.chofer_nombre || A.perfil.nombre || '').split(' ')[0] || 'chofer')}</strong></p>
+    <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(v.patente, true)}<div><strong>${esc(v.modelo)}</strong><div class="small muted">${v.tipo} · ${v.combustible}</div></div></div>`;
+    if (!tu) {
+      h += `<div class="vcard small muted">No tenés un turno abierto.</div><button class="big-btn" data-ch="check">Iniciar turno</button><button class="big-btn alt" data-ch="comb">Cargar combustible</button>`;
+    } else {
+      const nv = E.hoy.vales.filter(x => x.turno_id === tu.id).length;
+      h += `<div class="vcard on"><div class="small muted">Turno abierto ${diaKey(tu.inicio) !== diaKey(new Date()) ? 'el ' + fFecha(tu.inicio) + ' ' : ''}desde las ${fHora(tu.inicio)}</div><div>Odómetro al iniciar ${ODO(tu.odo_ini)}</div>${auto ? `<div class="small">${nv} viaje${nv === 1 ? '' : 's'} cargado${nv === 1 ? '' : 's'} hoy</div>` : ''}<div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div></div>`;
+      if (auto) h += cu ? `<div class="vcard on live"><div class="small muted">Viaje en curso desde las ${fHora(cu.inicio)}</div><strong style="font-size:19px">${esc(cu.descripcion)}</strong><div class="small">${cu.pasajeros.length} pasajero${cu.pasajeros.length === 1 ? '' : 's'} · ${nf(cu.km)} km</div><button class="big-btn" data-ch="fin">Finalizar viaje</button></div>` : `<button class="big-btn" data-ch="nuevo">Iniciar viaje</button>`;
+      else h += `<button class="big-btn" data-ch="marca">Marcar servicio</button>`;
+      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu ? 'disabled' : ''}>Cerrar turno</button>${cu ? '<p class="small muted">Para cerrar el turno, primero finalizá el viaje en curso.</p>' : ''}`;
+    }
+    h += `<h3 style="margin-top:18px">Hoy</h3>${it.map(i => `<div class="opt"><span>${i[1]}</span>${i[2]}</div>`).join('') || '<p class="muted small">Todavía no registraste nada hoy.</p>'}
+      <p class="small muted" style="margin-top:24px">${esc(v.chofer_nombre)} · GT Flota ${VERSION}${A.db.demo ? ' · modo demo' : ''}</p>`;
+  } else if (p === 'check') {
+    const it = A.tmp.items || (A.tmp.items = {}), uc = E.ultimoCheck, u = E.cierre;
+    const vencido = A.tmp.kps && u && Number(u.odo_fin) >= Number(A.tmp.kps);
+    h = `${back}<h3>Check pre-uso</h3><p class="small muted" style="margin-top:-4px">${esc(v.patente)} · Revisá cada punto antes de salir. Es obligatorio para iniciar el turno.</p>
+    <label class="field"><span>Turno laboral</span><select id="tlab">${TURNOS_LAB.map(x => `<option${A.tmp.tlab === x ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
+    <div class="cklist">${CHECK_ITEMS.map(([k, l]) => `<div class="ckrow"><span>${l}</span><div class="ckbtn"><button data-ck="${k}" data-v="1" aria-pressed="${it[k] === true}">Cumple</button><button class="no" data-ck="${k}" data-v="0" aria-pressed="${it[k] === false}">No cumple</button></div></div>`).join('')}</div>
+    <div class="form-grid" style="margin-top:8px"><label class="field"><span>Km del último service</span><input id="ksv" type="number" inputmode="numeric" value="${tv('ksv')}"></label><label class="field"><span>Próximo service (km)</span><input id="kps" type="number" inputmode="numeric" value="${tv('kps')}"></label></div>
+    ${vencido ? `<div class="vcard" style="border-color:#d9480f"><strong style="color:var(--warn)">Service vencido:</strong> el último cierre fue con ${nf(u.odo_fin)} km. Avisale a administración.</div>` : ''}
+    <label class="field"><span>Observaciones (obligatorio si algo no cumple)</span><textarea id="obs" rows="3" placeholder="Ej.: ruido en el tren delantero, luz trasera izquierda quemada">${tv('obs')}</textarea></label>
+    ${campoFoto('Foto de lo observado (opcional)', 0, 'fotoCheck')}
+    <button class="big-btn" data-ch="checkOk">Continuar</button>`;
+  } else if (p === 'tIni') {
+    const u = E.cierre, it = A.tmp.items || {}, nNo = Object.values(it).filter(x => x === false).length;
+    h = `<button class="link" data-ch="volverCheck">← Volver al check</button><h3>Iniciar turno</h3>
+    <div class="vcard ${nNo ? '' : 'on'}"><strong>Check pre-uso:</strong> ${CHECK_ITEMS.length - nNo} cumple${nNo ? ` · <span style="color:var(--warn);font-weight:700">${nNo} no cumple</span>` : ' · todo en orden'}</div>
+    <label class="field"><span>Kilometraje del tablero</span><input class="odoin" id="odo" type="number" inputmode="numeric" placeholder="${u ? u.odo_fin : ''}" value="${tv('odo')}"></label>
+    ${u ? `<p class="small muted" style="margin-top:-6px">Último cierre: ${nf(u.odo_fin)} km (${fFecha(u.fin)} ${fHora(u.fin)})</p>` : ''}${campoFoto('Foto del tablero (recomendada)')}
+    <button class="big-btn" data-ch="abrirTurno">Iniciar turno</button><p class="small muted">Se guarda la hora y, durante el turno, la app comparte la ubicación del vehículo.</p>`;
+  } else if (p === 'tFin' && tu) {
+    h = `${back}<h3>Cerrar turno</h3><div class="vcard small">Inicio ${fHora(tu.inicio)} · odómetro ${ODO(tu.odo_ini)}</div>
+    <label class="field"><span>Kilometraje del tablero ahora</span><input class="odoin" id="odo" type="number" inputmode="numeric" value="${tv('odo')}"></label><div id="kmprev" class="small muted"></div>
+    ${campoFoto('Foto del tablero (recomendada)')}<button class="big-btn" data-ch="cerrarTurno">Cerrar turno</button>`;
+  } else if (p === 'nuevo' && auto && tu) {
+    const op = r => `<button class="opt" data-rec="${r.id}" aria-pressed="${A.tmp.rec === r.id}"><span>${esc(recNombre(r))}</span><span class="muted nw">${nf(r.km)} km</span></button>`;
+    const act = A.cat.recorridos.filter(r => r.activo);
+    h = `${back}<h3>Nuevo viaje</h3><p class="small muted" style="margin:0">Recorridos</p>${act.filter(r => r.tipo === 'km').map(op).join('') || '<p class="small muted">No hay recorridos cargados.</p>'}
+    <p class="small muted" style="margin:12px 0 0">Viajes cortos y gestiones</p>${act.filter(r => r.tipo !== 'km').map(op).join('')}
+    <label class="field"><span>Pasajeros (uno por línea)</span><textarea id="pas" rows="3" placeholder="Nombre y apellido">${tv('pas')}</textarea></label>
+    <button class="big-btn" data-ch="iniciarVale" ${A.tmp.rec ? '' : 'disabled'}>Iniciar ahora</button>`;
+  } else if (p === 'fin' && cu) {
+    h = `${back}<h3>Finalizar viaje</h3><div class="vcard"><strong>${esc(cu.descripcion)}</strong><div class="small muted">Inició ${fHora(cu.inicio)} · ${nf(cu.km)} km</div><div class="small">${cu.pasajeros.map(esc).join(', ') || 'Sin pasajeros cargados'}</div></div>
+    ${campoFoto('Foto del vale firmado')}<button class="big-btn" data-ch="finalizarVale" ${A.tmp.foto ? '' : 'disabled'}>Guardar vale</button><button class="link" data-ch="finalizarVale" data-sin="1">Guardar sin foto (queda pendiente)</button>`;
+  } else if (p === 'marca' && tu) {
+    const s = A.cat.servicios.find(s => s.vehiculo_id === A.vid && s.activo);
+    h = `${back}<h3>Marcar servicio</h3>${s ? `<p class="small muted">Servicio fijo · ${esc(s.empresa)} · ${nf(s.km_por_servicio)} km por servicio</p>${['Ingreso', 'Salida', 'Extra'].map(x => `<button class="opt" data-marca="${x}"><span><strong>${x}</strong></span><span class="muted">Registrar</span></button>`).join('')}` : '<p>Este vehículo no tiene un servicio fijo asignado. Avisale a administración.</p>'}`;
+  } else if (p === 'comb') {
+    h = `${back}<h3>Carga de combustible</h3><div class="vcard small">Vehículo ${PLATE(v.patente)} · ${v.combustible}</div>
+    <label class="field"><span>Estación</span><input id="cest" value="${tv('cest')}" list="estaciones" placeholder="Ej.: YPF Ruta 12"><datalist id="estaciones"><option>YPF</option><option>Axion</option><option>Shell</option></datalist></label>
+    <label class="field"><span>Litros</span><input id="clt" type="number" inputmode="decimal" step="0.01" min="0" value="${tv('clt')}"></label>
+    <label class="field"><span>Importe ($)</span><input id="cimp" type="number" inputmode="decimal" step="0.01" min="0" value="${tv('cimp')}"></label>
+    <label class="field"><span>Kilometraje del tablero</span><input id="codo" type="number" inputmode="numeric" min="0" value="${tv('codo')}"></label>
+    ${campoFoto('Foto del ticket (obligatoria)')}<button class="big-btn" data-ch="guardarComb" ${A.tmp.foto ? '' : 'disabled'}>Guardar carga</button>`;
+  } else if (p === 'ok') {
+    h = `<div style="text-align:center;padding-top:50px"><div style="font-size:54px;color:var(--ok)">✓</div><h3>${esc(A.tmp.msg)}</h3><div class="stamp">${esc(A.tmp.det)}</div><button class="big-btn" data-ch="home">Listo</button></div>`;
+  } else { A.pant = 'home'; return renderChofer(); }
+  $('#pbody').innerHTML = h;
+  if (p === 'tFin') prevKm();
+}
+function prevKm() { const el = $('#kmprev'), tu = A.est.turno; if (!el || !tu) return; const k = parseInt($('#odo').value, 10) - tu.odo_ini; el.textContent = k >= 0 ? `Recorriste ${nf(k)} km en este turno.` : ''; }
+function okChofer(msg, det) { A.tmp = { msg, det: det || 'Hora ' + fHora(new Date()) }; A.pant = 'ok'; recargarChofer(); }
+
+const accChofer = {
+  home: () => { irA('home'); recargarChofer(); },
+  check: () => { irA('check'); const uc = A.est.ultimoCheck; A.tmp.items = {}; if (uc) { A.tmp.ksv = uc.km_service ?? ''; A.tmp.kps = uc.km_proximo_service ?? ''; A.tmp.tlab = uc.turno_laboral || ''; } renderChofer(); },
+  volverCheck: () => { guardarCampos(); A.pant = 'check'; renderChofer(); window.scrollTo(0, 0); },
+  checkOk: () => {
+    guardarCampos(); const it = A.tmp.items || {}, falta = CHECK_ITEMS.filter(([k]) => typeof it[k] !== 'boolean'), obs = (A.tmp.obs || '').trim();
+    if (falta.length) { toast(`Falta${falta.length > 1 ? 'n' : ''} ${falta.length} punto${falta.length > 1 ? 's' : ''} por revisar: ${falta[0][1]}${falta.length > 1 ? '…' : ''}`, 5000); const b = document.querySelector(`[data-ck="${falta[0][0]}"]`); if (b) b.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
+    if (Object.values(it).some(x => x === false) && !obs) { toast('Contá en observaciones qué es lo que no cumple.', 5000); $('#obs') && $('#obs').focus(); return; }
+    if (/^Otro/.test(A.tmp.tlab || '') && !obs) { toast('Aclará el turno laboral en observaciones.', 5000); $('#obs') && $('#obs').focus(); return; }
+    A.pant = 'tIni'; renderChofer(); window.scrollTo(0, 0);
+  },
+  tIni: () => irA('check'), tFin: () => irA('tFin'), nuevo: () => irA('nuevo'), fin: () => irA('fin'), comb: () => irA('comb'), marca: () => irA('marca'),
+  abrirTurno: () => ocupado(async () => {
+    const o = parseInt($('#odo').value, 10), u = A.est.cierre;
+    if (!(o >= 0)) throw new Error('Ingresá el kilometraje del tablero.');
+    if (u && o < u.odo_fin) throw new Error(`El kilometraje no puede ser menor al del último cierre (${nf(u.odo_fin)}).`);
+    if (u && o - u.odo_fin > 300 && A.tmp.okGap !== o) { A.tmp.okGap = o; throw new Error(`Son ${nf(o - u.odo_fin)} km más que en el último cierre (${nf(u.odo_fin)}). Revisá el número; si está bien, tocá "Iniciar turno" otra vez.`); }
+    if (!A.tmp.items || CHECK_ITEMS.some(([k]) => typeof A.tmp.items[k] !== 'boolean')) { A.pant = 'check'; renderChofer(); throw new Error('Primero completá el check pre-uso.'); }
+    const g = await ubicAhora(), foto = await subirTmpFoto('tablero-inicio'), fotoCheck = await subirTmpFoto('check', 'fotoCheck');
+    const check = { turno_laboral: A.tmp.tlab || '', km_service: A.tmp.ksv || '', km_proximo_service: A.tmp.kps || '', observaciones: (A.tmp.obs || '').trim(), items: A.tmp.items, foto: fotoCheck || '' };
+    await A.db.abrirTurno({ vehiculo_id: A.vid, chofer_id: A.perfil.id, odo_ini: o, foto_ini: foto, lat_ini: g && g.lat, lng_ini: g && g.lng, check });
+    await iniciarUbicacion();
+    okChofer('Turno iniciado', 'Hora ' + fHora(new Date()) + ' · odómetro ' + nf(o) + ' km');
+  }),
+  cerrarTurno: () => ocupado(async () => {
+    const tu = A.est.turno, o = parseInt($('#odo').value, 10);
+    if (!(o >= tu.odo_ini)) throw new Error(`El kilometraje tiene que ser igual o mayor a ${nf(tu.odo_ini)}.`);
+    if (o - tu.odo_ini > 1500) throw new Error('Revisá el kilometraje: son más de 1.500 km en un turno.');
+    const g = await ubicAhora(), foto = await subirTmpFoto('tablero-cierre');
+    await A.db.cerrarTurno(tu.id, { fin: new Date().toISOString(), odo_fin: o, foto_fin: foto, lat_fin: g && g.lat, lng_fin: g && g.lng });
+    detenerUbicacion();
+    okChofer('Turno cerrado', `${fHora(tu.inicio)} a ${fHora(new Date())} · ${nf(o - tu.odo_ini)} km recorridos`);
+  }),
+  iniciarVale: () => ocupado(async () => {
+    const r = R(A.tmp.rec), tu = A.est.turno; if (!r) throw new Error('Elegí un recorrido.');
+    const pas = ($('#pas').value || '').split('\n').map(s => s.trim()).filter(Boolean), g = await ubicAhora();
+    await A.db.iniciarVale({ turno_id: tu.id, vehiculo_id: A.vid, chofer_id: A.perfil.id, recorrido_id: r.id, descripcion: recNombre(r), tipo: r.tipo, km: r.km, pasajeros: pas, lat_ini: g && g.lat, lng_ini: g && g.lng });
+    A.tmp = {}; A.pant = 'home'; await recargarChofer(); toast('Viaje iniciado a las ' + fHora(new Date()) + '.');
+  }, 'Iniciando viaje…'),
+  finalizarVale: d => ocupado(async () => {
+    const cu = A.est.vale, g = await ubicAhora(), foto = d.sin ? null : await subirTmpFoto('vale');
+    await A.db.finalizarVale(cu.id, { fin: new Date().toISOString(), foto, lat_fin: g && g.lat, lng_fin: g && g.lng });
+    okChofer(d.sin ? 'Vale guardado sin foto' : 'Vale guardado con foto', 'Vale N° ' + cu.id + ' · ' + fHora(new Date()));
+  }),
+  guardarComb: () => ocupado(async () => {
+    const lt = parseFloat($('#clt').value), imp = parseFloat($('#cimp').value), odo = parseInt($('#codo').value, 10);
+    if (!(lt > 0) || !(imp >= 0) || isNaN(imp)) throw new Error('Completá litros e importe.');
+    const g = await ubicAhora(), foto = await subirTmpFoto('ticket');
+    await A.db.cargar({ vehiculo_id: A.vid, chofer_id: A.perfil.id, estacion: $('#cest').value.trim(), litros: lt, importe: imp, odometro: odo >= 0 ? odo : null, foto, lat: g && g.lat, lng: g && g.lng });
+    okChofer('Carga de combustible guardada');
+  }),
+};
+
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-cerrar]'); if (c) { cerrarModal(); return; }
+  const ck = e.target.closest('[data-ck]');
+  if (ck && $('#pbody')) { e.preventDefault(); (A.tmp.items = A.tmp.items || {})[ck.dataset.ck] = ck.dataset.v === '1'; ck.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === ck))); return; }
+  const b = e.target.closest('[data-ch],[data-rec],[data-marca]');
+  if (!b || b.disabled || !$('#pbody')) return;
+  e.preventDefault();
+  if (b.dataset.rec) { guardarCampos(); A.tmp.rec = b.dataset.rec; renderChofer(); return; }
+  if (b.dataset.marca) {
+    const s = A.cat.servicios.find(s => s.vehiculo_id === A.vid && s.activo);
+    ocupado(async () => { const g = await ubicAhora(); await A.db.marcar({ servicio_id: s.id, vehiculo_id: A.vid, chofer_id: A.perfil.id, tipo: b.dataset.marca, km: s.km_por_servicio, lat: g && g.lat, lng: g && g.lng }); okChofer(b.dataset.marca + ' registrado'); });
+    return;
+  }
+  const f = accChofer[b.dataset.ch]; if (f) f({ ...b.dataset });
+});
+document.addEventListener('input', e => { if (e.target.id === 'odo' && A.pant === 'tFin') prevKm(); });
+document.addEventListener('change', async e => {
+  const t = e.target;
+  if (t.type === 'file' && t.dataset.key && t.files && t.files[0]) {
+    guardarCampos();
+    try { cargando(true, 'Procesando foto…'); A.tmp[t.dataset.key] = await leerFoto(t.files[0]); } catch (err) { toast(err.message); } finally { cargando(false); }
+    if ($('#pbody')) renderChofer();
+  }
+});
+$('#modal') && $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') cerrarModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarModal(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && A.perfil && A.perfil.rol === 'chofer' && A.pant === 'home') recargarChofer(); });
+
+/* Botón "atrás" de Android: cierra ventanas o vuelve al inicio antes de salir de la app. */
+window.gtAtras = function () {
+  if (!$('#modal').hidden) { cerrarModal(); return true; }
+  if ($('#pbody') && A.pant === 'tIni') { accChofer.volverCheck(); return true; }
+  if ($('#pbody') && A.pant !== 'home') { irA('home'); return true; }
+  return false;
+};
