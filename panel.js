@@ -3,8 +3,8 @@
 
 const FACT = { nafta: 2.30, gasoil: 2.68 };
 const ESC = ['0 – 3.000 km', '3.001 – 3.500 km', '3.501 – 4.000 km', '4.001 – 4.500 km', '4.501 – 5.000 km'], TOPE = [3000, 3500, 4000, 4500, 5000];
-const TABS = [['control', 'Control'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['comb', 'Combustible'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfgs', 'Servicios (config.)']];
-const GRUPOS = { op: ['control', 'mapa', 'turnos', 'checks', 'vales', 'comb'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfgs'] };
+const TABS = [['control', 'Control'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfgs', 'Servicios (config.)']];
+const GRUPOS = { op: ['control', 'mapa', 'turnos', 'checks', 'vales', 'comb', 'nov'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfgs'] };
 const mesActual = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
 const rangoMes = m => { const [y, mm] = m.split('-').map(Number); return [new Date(y, mm - 1, 1), new Date(y, mm, 1)]; };
 const nombreMes = m => { const [y, mm] = m.split('-').map(Number); return new Date(y, mm - 1, 1).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }); };
@@ -18,6 +18,7 @@ const finde = d => { const w = new Date(d).getDay(); return w === 0 || w === 6; 
 
 /* ---------- cálculos sobre un conjunto de datos D ---------- */
 function prep(D) {
+  D.novedades = D.novedades || []; D.nxt = {}; D.novedades.forEach(n => { if (n.turno_id) (D.nxt[n.turno_id] = D.nxt[n.turno_id] || []).push(n); });
   D.checks = D.checks || []; D.cxt = {}; D.checks.forEach(c => { if (c.turno_id) D.cxt[c.turno_id] = c; });
   D.vxt = {}; D.vales.forEach(v => { if (v.turno_id) (D.vxt[v.turno_id] = D.vxt[v.turno_id] || []).push(v); });
   D.txv = {}; D.turnos.forEach(t => (D.txv[t.vehiculo_id] = D.txv[t.vehiculo_id] || []).push(t));
@@ -52,7 +53,8 @@ function alertas(D) {
   const sf = {}; D.vales.filter(x => x.fin && !x.foto).forEach(x => sf[x.vehiculo_id] = (sf[x.vehiculo_id] || 0) + 1);
   const nsf = Object.values(sf).reduce((p, q) => p + q, 0);
   if (nsf) a.push({ k: 'vf:' + A.mes + ':' + nsf, t: 'foto', tit: `${nsf} vales sin foto firmada`, txt: 'Por chofer: ' + Object.entries(sf).sort((p, q) => q[1] - p[1]).map(([v, k]) => (V(v).chofer_nombre || V(v).patente) + ' ' + k).join(', ') + '.', vf: 1 });
-  const ord = { svc: 0, check: 1, gap: 2, dif: 3, comb: 4, cons: 5, abierto: 6, foto: 7 };
+  D.novedades.filter(n => !n.revisada).forEach(n => a.push({ k: 'nov:' + n.id, t: n.emergencia ? 'emer' : 'nov', tit: (n.emergencia ? 'EMERGENCIA: ' : 'Novedad: ') + novTipo(n.tipo), txt: `${fFecha(n.hora)} ${fHora(n.hora)}: ${n.descripcion}`, vid: n.vehiculo_id, nov: n.id, ch: n.chofer_nombre }));
+  const ord = { emer: -1, svc: 0, nov: 1, check: 1, gap: 2, dif: 3, comb: 4, cons: 5, abierto: 6, foto: 7 };
   return a.filter(x => !D.revisadas.includes(x.k)).sort((p, q) => ord[p.t] - ord[q.t]);
 }
 function tarifaPara(f) { const k = diaKey(f); return A.cat.tarifas.filter(t => t.desde <= k).sort((a, b) => a.desde.localeCompare(b.desde)).pop() || A.cat.tarifas[0]; }
@@ -110,10 +112,23 @@ async function cargarPeriodo(silencioso) {
   try { A.per = prep(await A.db.periodo(d.toISOString(), h.toISOString())); }
   catch (e) { toast(traducirError(e), 6000); A.per = A.per || prep({ turnos: [], vales: [], marcas: [], cargas: [], revisadas: [] }); }
   finally { if (!silencioso) cargando(false); }
+  avisarEmergencias();
   renderPanel();
 }
+/* Aviso al instante cuando llega una emergencia nueva mientras el panel está abierto */
+function avisarEmergencias() {
+  const em = A.per.novedades.filter(n => n.emergencia && !n.revisada), prev = A.emVistas;
+  A.emVistas = new Set(em.map(n => String(n.id)));
+  if (!prev) return;
+  const nuevas = em.filter(n => !prev.has(String(n.id)));
+  if (!nuevas.length) return;
+  const n = nuevas[nuevas.length - 1], v = V(n.vehiculo_id);
+  toast(`EMERGENCIA · ${v.patente} · ${CH(n)}: ${novTipo(n.tipo)}. Mirala en Control o en Novedades.`, 15000);
+  try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) { }
+  try { const c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.setValueAtTime(.25, c.currentTime); o.start(); o.stop(c.currentTime + .6); } catch (e) { }
+}
 function cuentas() {
-  const D = A.per; return { control: [alertas(D).length, 'r'], mapa: [Object.values(A.ubic).filter(u => Date.now() - new Date(u.actualizado) < 180000).length, 'g'], turnos: [D.turnos.length], checks: [D.checks.filter(c => c.no_cumple > 0).length || D.checks.length, D.checks.some(c => c.no_cumple > 0) ? 'r' : ''], vales: [D.vales.length], comb: [D.cargas.length], serv: [A.cat.servicios.filter(s => s.activo).length], liq: [''], tar: [A.cat.tarifas.length], inf: [''], cfgv: [A.cat.vehiculos.length], cfgr: [A.cat.recorridos.filter(r => r.activo).length], cfgs: [A.cat.servicios.length] };
+  const D = A.per; return { control: [alertas(D).length, 'r'], mapa: [Object.values(A.ubic).filter(u => Date.now() - new Date(u.actualizado) < 180000).length, 'g'], turnos: [D.turnos.length], checks: [D.checks.filter(c => c.no_cumple > 0).length || D.checks.length, D.checks.some(c => c.no_cumple > 0) ? 'r' : ''], vales: [D.vales.length], comb: [D.cargas.length], nov: (() => { const p = D.novedades.filter(n => !n.revisada).length; return [p || D.novedades.length, p ? 'r' : '']; })(), serv: [A.cat.servicios.filter(s => s.activo).length], liq: [''], tar: [A.cat.tarifas.length], inf: [''], cfgv: [A.cat.vehiculos.length], cfgr: [A.cat.recorridos.filter(r => r.activo).length], cfgs: [A.cat.servicios.length] };
 }
 function renderPanel() {
   if (A.tab !== 'mapa' && A.map) { A.map.remove(); A.map = null; A.mk = {}; }
@@ -121,12 +136,12 @@ function renderPanel() {
   $('#sidenav').innerHTML = TABS.map(([k, l]) => `<button data-go="${k}" aria-current="${A.tab === k}">${badge(k)}${l}</button>`).join('');
   document.querySelectorAll('.dd .menu').forEach(m => m.innerHTML = GRUPOS[m.dataset.g].map(k => `<button data-go="${k}"><span>${lab(k)}</span>${badge(k)}</button>`).join(''));
   $('#mes').value = A.mes;
-  const f = { control: pControl, mapa: pMapa, turnos: pTurnos, checks: pChecks, vales: pVales, comb: pComb, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfgs: pCfgS }[A.tab];
+  const f = { control: pControl, mapa: pMapa, turnos: pTurnos, checks: pChecks, vales: pVales, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfgs: pCfgS }[A.tab];
   $('#pane').innerHTML = f();
   if (A.tab === 'mapa') mapaIniciar();
   if (A.tab === 'cfgv') cargarAccesos();
 }
-const alertaHTML = a => `<div class="alert t-${a.t}">${a.vid ? PLATE(V(a.vid).patente) : '<span></span>'}<div><strong>${esc(a.tit)}</strong><p>${esc(a.txt)}${a.vid ? ` <span class="muted">Chofer: ${esc(V(a.vid).chofer_nombre || '—')}.</span>` : ''}</p></div><div class="acts">${a.check ? `<button class="btn sm" data-a="verCheck" data-id="${a.check}">Ver check</button>` : ''}${a.turno ? `<button class="btn sm" data-a="verTurno" data-id="${a.turno}">Ver turno</button>` : ''}${a.carga ? `<button class="btn sm" data-a="verCarga" data-id="${a.carga}">Ver ticket</button>` : ''}${a.vf ? '<button class="btn sm" data-a="valesSinFoto">Ver vales</button>' : ''}<button class="btn sm" data-a="revisar" data-k="${esc(a.k)}">Marcar revisada</button></div></div>`;
+const alertaHTML = a => `<div class="alert t-${a.t}">${a.vid ? PLATE(V(a.vid).patente) : '<span></span>'}<div><strong>${esc(a.tit)}</strong><p>${esc(a.txt)}${a.vid ? ` <span class="muted">Chofer: ${esc(a.ch || V(a.vid).chofer_nombre || '—')}.</span>` : ''}</p></div><div class="acts">${a.nov ? `<button class="btn sm" data-a="verNov" data-id="${a.nov}">Ver novedad</button>` : ''}${a.check ? `<button class="btn sm" data-a="verCheck" data-id="${a.check}">Ver check</button>` : ''}${a.turno ? `<button class="btn sm" data-a="verTurno" data-id="${a.turno}">Ver turno</button>` : ''}${a.carga ? `<button class="btn sm" data-a="verCarga" data-id="${a.carga}">Ver ticket</button>` : ''}${a.vf ? '<button class="btn sm" data-a="valesSinFoto">Ver vales</button>' : ''}<button class="btn sm" data-a="revisar" data-k="${esc(a.k)}">Marcar revisada</button></div></div>`;
 
 function pControl() {
   const D = A.per, st = Object.values(stats(D)), al = alertas(D), au = st.filter(o => o.auto);
@@ -264,6 +279,20 @@ function pComb() {
   ${l.map(c => { const v = V(c.vehiculo_id); return `<tr><td class="nw">${fFecha(c.hora)} ${fHora(c.hora)}${EDIT(c)}</td><td>${PLATE(v.patente)}</td><td>${esc(CH(c))}</td><td>${esc(c.estacion)}</td><td class="n">${nf(c.litros, 1)}</td><td class="n">$ ${nf(c.importe)}</td><td class="n">${c.odometro ? nf(c.odometro) : '—'}</td><td>${c.foto ? `<button class="btn sm" data-a="foto" data-p="${esc(c.foto)}" data-t="Ticket ${fFecha(c.hora)} ${fHora(c.hora)}">Ver</button>` : '<span class="tag w">Falta</span>'}</td><td>${enTurno(D, c) ? '<span class="tag ok">Dentro del turno</span>' : '<span class="tag w">Fuera del turno</span>'}</td><td>${c.lat ? `<a href="https://maps.google.com/?q=${c.lat},${c.lng}" target="_blank" rel="noopener">Ver mapa</a>` : '—'}</td><td><div class="acts-c"><button class="btn sm" data-a="editCarga" data-id="${c.id}">Editar</button> <button class="btn sm" data-a="borrarReg" data-tabla="cargas" data-id="${c.id}">Borrar</button></div></td></tr>`; }).join('') || '<tr><td class="empty" colspan="11">No hay cargas en este período.</td></tr>'}
   </tbody></table></div>`;
 }
+function pNov() {
+  let l = A.per.novedades.slice().sort((a, b) => b.hora.localeCompare(a.hora));
+  if (A.f.veh) l = l.filter(n => n.vehiculo_id === A.f.veh);
+  if (A.f.q === 'pend') l = l.filter(n => !n.revisada); if (A.f.q === 'emer') l = l.filter(n => n.emergencia);
+  const tot = l.length, pend = A.per.novedades.filter(n => !n.revisada).length, tel = String(A.cat.config.telefono_emergencia || '');
+  return `<div class="hdr"><h2>Novedades y emergencias</h2><button class="btn" data-a="copiarNov">Copiar para Excel</button></div>
+  <p class="small muted">Percances que registran los choferes durante la jornada: pinchaduras, rayones, choques, fallas y otros. Quedan como antecedente. ${pend ? `<strong>${pend} sin revisar.</strong> ` : ''}Las sin revisar también aparecen en Control.</p>
+  <div class="filters"><div><label for="fveh">Vehículo</label>${selVeh('fveh', A.f.veh)}</div>
+  <div><label for="fq">Mostrar</label><select id="fq"><option value="">Todas</option><option value="pend"${A.f.q === 'pend' ? ' selected' : ''}>Sin revisar</option><option value="emer"${A.f.q === 'emer' ? ' selected' : ''}>Solo emergencias</option></select></div>
+  <div><label for="telem">Teléfono de administración para emergencias</label><input id="telem" type="tel" inputmode="tel" placeholder="Ej.: 3751 123456" value="${esc(tel)}"></div></div>
+  <div class="scroll"><table class="stack"><thead><tr><th>Fecha</th><th>Vehículo</th><th>Chofer</th><th>Qué pasó</th><th>Detalle</th><th class="n">Km</th><th>Fotos</th><th>Ubicación</th><th>Estado</th><th></th></tr></thead><tbody>
+  ${l.slice(0, A.lim).map(n => { const v = V(n.vehiculo_id), fs = n.fotos || []; return `<tr><td class="nw">${fFecha(n.hora)} ${fHora(n.hora)}${EDIT(n)}</td><td>${PLATE(v.patente)}</td><td>${esc(CH(n))}</td><td>${n.emergencia ? '<span class="tag em">Emergencia</span> ' : ''}${esc(novTipo(n.tipo))}</td><td>${esc(n.descripcion)}${n.nota_admin ? `<div class="small muted">Administración: ${esc(n.nota_admin)}</div>` : ''}</td><td class="n">${n.odometro != null ? nf(n.odometro) : '—'}</td><td><div class="nov-fotos">${fs.map((f, i) => `<button class="btn sm" data-a="foto" data-p="${esc(f)}" data-t="${esc(novTipo(n.tipo))} · ${fFecha(n.hora)} ${fHora(n.hora)}">${fs.length > 1 ? 'Foto ' + (i + 1) : 'Ver'}</button>`).join('') || '—'}</div></td><td>${n.lat ? `<a href="https://maps.google.com/?q=${n.lat},${n.lng}" target="_blank" rel="noopener">Ver mapa</a>` : '—'}</td><td>${n.revisada ? `<span class="tag ok">Revisada</span><div class="small muted">${fFecha(n.revisada)} ${fHora(n.revisada)}</div>` : `<span class="tag ${n.emergencia ? 'w' : 'a'}">Sin revisar</span>`}</td><td><div class="acts-c">${n.revisada ? '' : `<button class="btn sm p" data-a="revisarNov" data-id="${n.id}">Revisar</button> `}<button class="btn sm" data-a="verNov" data-id="${n.id}">Ver</button> <button class="btn sm" data-a="editNov" data-id="${n.id}">Editar</button> <button class="btn sm" data-a="borrarReg" data-tabla="novedades" data-id="${n.id}">Borrar</button></div></td></tr>`; }).join('') || '<tr><td class="empty" colspan="10">No hay novedades en este período.</td></tr>'}
+  </tbody></table></div>${masBtn(tot)}`;
+}
 function pServ() {
   const f = servFact(A.per);
   return `<h2>Servicios fijos · ${esc(nombreMes(A.mes))}</h2><p class="small muted">Lunes a viernes: ingreso y salida. Las salidas extra se cobran aparte. Los valores se editan en Configuración → Servicios.</p><div class="grid2">
@@ -304,7 +333,7 @@ function pInf() {
     <div class="form-grid"><label class="field"><span>Desde</span><input type="date" id="idesde" value="${diaKey(d)}"></label><label class="field"><span>Hasta</span><input type="date" id="ihasta" value="${diaKey(h)}"></label>
     <label class="field full"><span>Vehículo</span>${selVeh('iveh', '')}</label></div>
     <p class="small muted" style="margin:4px 0">Secciones</p>
-    ${[['res', 'Resumen y alertas', 1], ['chk', 'Checks pre-uso (puntos que no cumplen y service)', 1], ['km', 'Km por vehículo (odómetro, vales, fuera de turno)', 1], ['vch', 'Vales y horas por chofer', 1], ['comb', 'Combustible, consumo y huella de carbono', 1], ['liq', 'Liquidación Arauco', 1], ['serv', 'Servicios fijos', 1], ['dv', 'Detalle de todos los vales', 0], ['dt', 'Detalle de todos los turnos', 0], ['dc', 'Detalle de cargas de combustible', 0]].map(([k, l, on]) => `<label class="chk"><input type="checkbox" data-sec="${k}" ${on ? 'checked' : ''}> ${l}</label>`).join('')}
+    ${[['res', 'Resumen y alertas', 1], ['chk', 'Checks pre-uso (puntos que no cumplen y service)', 1], ['nov', 'Novedades y emergencias', 1], ['km', 'Km por vehículo (odómetro, vales, fuera de turno)', 1], ['vch', 'Vales y horas por chofer', 1], ['comb', 'Combustible, consumo y huella de carbono', 1], ['liq', 'Liquidación Arauco', 1], ['serv', 'Servicios fijos', 1], ['dv', 'Detalle de todos los vales', 0], ['dt', 'Detalle de todos los turnos', 0], ['dc', 'Detalle de cargas de combustible', 0]].map(([k, l, on]) => `<label class="chk"><input type="checkbox" data-sec="${k}" ${on ? 'checked' : ''}> ${l}</label>`).join('')}
     <button class="btn p" style="margin-top:12px" data-a="pdfGeneral">Generar PDF</button></div>
   <div><div class="box"><h3>Informe de un viaje</h3><p class="small muted">También podés generarlo desde la lista de Vales, con el botón PDF de cada fila.</p>
     <label class="field"><span>Número de vale</span><input id="ivale" inputmode="numeric" placeholder="Ej.: 1052"></label><button class="btn p" data-a="pdfValeN">Generar PDF del viaje</button></div>
@@ -365,11 +394,20 @@ function guardarTarCampos() {
   if (JSON.stringify(t) !== JSON.stringify(L[0])) A.tarEdit = t;
 }
 const accPanel = {
-  revisar: async d => { try { await A.db.revisar(d.k); A.per.revisadas.push(d.k); renderPanel(); } catch (e) { toast(traducirError(e)); } },
+  verNov: d => {
+    const n = A.per.novedades.find(x => String(x.id) === String(d.id)); if (!n) return; const v = V(n.vehiculo_id), t = n.turno_id && A.per.turnos.find(x => x.id === n.turno_id), fs = n.fotos || [];
+    modal(`<h3>${n.emergencia ? '<span class="tag em">Emergencia</span> ' : ''}${esc(novTipo(n.tipo))} · ${esc(v.patente)}</h3><p>${fFechaL(n.hora)} ${fHora(n.hora)} · ${esc(CH(n))}${n.odometro != null ? ' · ' + nf(n.odometro) + ' km' : ''}${t ? `<br><span class="small muted">Durante el turno de las ${fHora(t.inicio)}${t.fin ? '–' + fHora(t.fin) : ' (abierto)'}</span>` : ''}${EDIT(n)}</p>
+    <p style="white-space:pre-wrap">${esc(n.descripcion)}</p>${n.revisada ? `<p class="small"><span class="tag ok">Revisada</span> ${fFechaL(n.revisada)} ${fHora(n.revisada)}${n.nota_admin ? ' · ' + esc(n.nota_admin) : ''}</p>` : ''}
+    <div class="rowacts" style="margin-top:12px;flex-wrap:wrap">${fs.map((f, i) => `<button class="btn" data-a="foto" data-p="${esc(f)}" data-t="${esc(novTipo(n.tipo))} · ${esc(v.patente)}">Foto ${fs.length > 1 ? i + 1 : ''}</button>`).join('')}${n.lat ? `<a class="btn" href="https://maps.google.com/?q=${n.lat},${n.lng}" target="_blank" rel="noopener">Ver en el mapa</a>` : ''}${n.revisada ? '' : `<button class="btn p" data-a="revisarNov" data-id="${n.id}">Marcar revisada</button>`}<button class="btn" data-cerrar>Cerrar</button></div>`);
+  },
+  revisarNov: d => { const n = A.per.novedades.find(x => String(x.id) === String(d.id)); if (!n) return; formModal('Marcar revisada · ' + novTipo(n.tipo), [{ k: 'nota_admin', label: 'Nota de administración (opcional): qué se hizo o se decidió', type: 'textarea' }], n, o => A.db.guardar('novedades', { id: n.id, revisada: new Date().toISOString(), nota_admin: o.nota_admin }), true); },
+  editNov: d => { const n = A.per.novedades.find(x => String(x.id) === String(d.id)); if (!n) return; formModal('Editar novedad · ' + V(n.vehiculo_id).patente, [{ k: 'tipo', label: 'Qué pasó', type: 'select', full: 1, opts: NOV_TIPOS }, { k: 'emergencia', label: 'Fue una emergencia', type: 'check' }, { k: 'hora', label: 'Fecha y hora', type: 'datetime-local' }, { k: 'odometro', label: 'Km del tablero', type: 'number' }, { k: 'descripcion', label: 'Detalle', type: 'textarea', rows: 4 }, { k: 'nota_admin', label: 'Nota de administración', type: 'textarea' }], n, o => { if (!o.hora) throw new Error('Falta la fecha.'); return A.db.guardar('novedades', { id: n.id, ...o }); }, true); },
+  copiarNov: () => copiar(['Fecha\tHora\tPatente\tChofer\tQué pasó\tEmergencia\tDetalle\tKm\tFotos\tUbicación\tRevisada\tNota de administración', ...A.per.novedades.map(n => [fFechaL(n.hora), fHora(n.hora), V(n.vehiculo_id).patente, CH(n), novTipo(n.tipo), n.emergencia ? 'Sí' : 'No', (n.descripcion || '').replace(/\s+/g, ' '), n.odometro ?? '', (n.fotos || []).length, n.lat ? n.lat + ', ' + n.lng : '', n.revisada ? fFechaL(n.revisada) : 'No', (n.nota_admin || '').replace(/\s+/g, ' ')].join('\t'))].join('\n')),
+  revisar: async d => { if (String(d.k).startsWith('nov:')) return accPanel.revisarNov({ id: d.k.slice(4) }); try { await A.db.revisar(d.k); A.per.revisadas.push(d.k); renderPanel(); } catch (e) { toast(traducirError(e)); } },
   valesSinFoto: () => { A.tab = 'vales'; A.f = { q: 'sinfoto' }; A.lim = 60; renderPanel(); },
   verTurno: async d => {
     const t = A.per.turnos.find(x => x.id === d.id); if (!t) return; const v = V(t.vehiculo_id), x = difTurno(A.per, t), vs = A.per.vxt[t.id] || [];
-    modal(`<h3>Turno del ${fFecha(t.inicio)} · ${esc(v.patente)}</h3><p>${esc(v.chofer_nombre)} · ${fHora(t.inicio)}–${t.fin ? fHora(t.fin) : 'abierto'}<br>Odómetro ${ODO(t.odo_ini)} → ${t.fin ? ODO(t.odo_fin) : '…'}</p>${t.gap > 0 ? `<p><span class="tag w">${t.gap} km fuera de turno antes de abrir</span></p>` : ''}<table><tbody>${vs.map(v => `<tr><td>${fHora(v.inicio)}</td><td>${esc(v.descripcion)}</td><td class="n">${nf(v.km)} km</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td>Km en vales</td><td class="n">${nf(x.kv)}</td></tr>${t.fin ? `<tr><td></td><td>Km reales</td><td class="n">${nf(x.kr)}</td></tr>` : ''}</tfoot></table><button class="btn p" data-cerrar style="width:100%;margin-top:12px">Cerrar</button>`);
+    modal(`<h3>Turno del ${fFecha(t.inicio)} · ${esc(v.patente)}</h3><p>${esc(v.chofer_nombre)} · ${fHora(t.inicio)}–${t.fin ? fHora(t.fin) : 'abierto'}<br>Odómetro ${ODO(t.odo_ini)} → ${t.fin ? ODO(t.odo_fin) : '…'}</p>${t.gap > 0 ? `<p><span class="tag w">${t.gap} km fuera de turno antes de abrir</span></p>` : ''}<table><tbody>${vs.map(v => `<tr><td>${fHora(v.inicio)}</td><td>${esc(v.descripcion)}</td><td class="n">${nf(v.km)} km</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td>Km en vales</td><td class="n">${nf(x.kv)}</td></tr>${t.fin ? `<tr><td></td><td>Km reales</td><td class="n">${nf(x.kr)}</td></tr>` : ''}</tfoot></table>${(A.per.nxt[t.id] || []).map(n => `<p class="small"><span class="tag ${n.emergencia ? 'em' : 'a'}">${n.emergencia ? 'Emergencia' : 'Novedad'}</span> ${fHora(n.hora)} ${esc(novTipo(n.tipo))}: ${esc(n.descripcion)}</p>`).join('')}<button class="btn p" data-cerrar style="width:100%;margin-top:12px">Cerrar</button>`);
   },
   verCarga: d => { const c = A.per.cargas.find(x => x.id === d.id); if (c) verFoto(c.foto, `Ticket ${fFecha(c.hora)} ${fHora(c.hora)} · ${nf(c.litros, 1)} L`); },
   foto: d => verFoto(d.p, d.t),
@@ -392,7 +430,7 @@ const accPanel = {
   pdfVale: d => { const v = A.per.vales.find(x => String(x.id) === String(d.id)); if (v) pdfVale(v); },
   pdfValeN: async () => { const n = ($('#ivale').value || '').trim(); const v = A.per.vales.find(x => String(x.id) === n); if (v) return pdfVale(v); toast('No encontré ese vale en el período elegido. Cambiá el mes arriba y volvé a intentar.'); },
   pdfGeneral: () => { const sec = {}; document.querySelectorAll('[data-sec]').forEach(c => sec[c.dataset.sec] = c.checked); pdfGeneral({ desde: $('#idesde').value, hasta: $('#ihasta').value, veh: $('#iveh').value, sec }); },
-  pdfGeneralRapido: () => pdfGeneral({ desde: diaKey(A.desde), hasta: diaKey(new Date(A.hasta - 864e5)), veh: '', sec: { res: 1, km: 1, vch: 1, comb: 1, liq: 1, serv: 1 } }),
+  pdfGeneralRapido: () => pdfGeneral({ desde: diaKey(A.desde), hasta: diaKey(new Date(A.hasta - 864e5)), veh: '', sec: { res: 1, nov: 1, km: 1, vch: 1, comb: 1, liq: 1, serv: 1 } }),
   editVeh: d => { const v = d.id ? A.cat.vehiculos.find(x => x.id === d.id) : {}; formModal(d.id ? 'Editar vehículo' : 'Agregar vehículo', [{ k: 'patente', label: 'Patente', req: 1 }, { k: 'modelo', label: 'Modelo' }, { k: 'tipo', label: 'Tipo', type: 'select', opts: [['auto', 'Auto'], ['combi', 'Combi'], ['colectivo', 'Colectivo']], def: 'auto' }, { k: 'combustible', label: 'Combustible', type: 'select', opts: [['nafta', 'Nafta'], ['gasoil', 'Gasoil']], def: 'nafta' }, { k: 'consumo_ref', label: 'Consumo de referencia (km por litro)', type: 'number', step: '0.1', def: 13, req: 1 }, { k: 'chofer_nombre', label: 'Chofer' }, { k: 'activo', label: 'Activo', type: 'check', def: true }], v, o => A.db.guardar('vehiculos', { ...(d.id ? { id: d.id } : {}), ...o, patente: o.patente.toUpperCase().trim() })); },
   pin: d => {
     const v = A.cat.vehiculos.find(x => x.id === d.id), tiene = A.accesos && A.accesos.has(d.id);
@@ -410,7 +448,7 @@ const accPanel = {
   editCarga: d => { const c = A.per.cargas.find(x => x.id === d.id); formModal('Editar carga de combustible', [{ k: 'hora', label: 'Fecha y hora', type: 'datetime-local' }, { k: 'estacion', label: 'Estación' }, { k: 'litros', label: 'Litros', type: 'number', step: '0.01', req: 1 }, { k: 'importe', label: 'Importe ($)', type: 'number', step: '0.01', req: 1 }, { k: 'odometro', label: 'Km del tablero', type: 'number' }], c, o => A.db.guardar('cargas', { id: c.id, ...o }), true); },
   editCheck: d => { const c = A.per.checks.find(x => x.id === d.id); formModal('Editar check pre-uso', [{ k: 'turno_laboral', label: 'Turno laboral' }, { k: 'km', label: 'Km', type: 'number' }, { k: 'km_service', label: 'Km del último service', type: 'number' }, { k: 'km_proximo_service', label: 'Próximo service (km)', type: 'number' }, { k: 'observaciones', label: 'Observaciones', type: 'textarea' }], c, o => A.db.guardar('checks', { id: c.id, ...o }), true); },
   borrarReg: d => {
-    const N = { turnos: 'el turno (y su check pre-uso)', vales: 'el vale N° ' + d.id, cargas: 'la carga de combustible', checks: 'el check pre-uso' }[d.tabla];
+    const N = { turnos: 'el turno (y su check pre-uso)', vales: 'el vale N° ' + d.id, cargas: 'la carga de combustible', checks: 'el check pre-uso', novedades: 'la novedad' }[d.tabla];
     modal(`<h3>¿Eliminar ${N}?</h3><p>Se borra definitivamente del sistema y no se puede deshacer.</p><div class="rowacts"><button class="btn" data-cerrar>Cancelar</button><button class="btn p" id="okBorrar" style="background:#d9480f;border-color:#d9480f">Eliminar</button></div>`);
     $('#okBorrar').onclick = async () => { try { cargando(true, 'Eliminando…'); await A.db.borrar(d.tabla, d.tabla === 'vales' ? Number(d.id) : d.id); cerrarModal(); await cargarPeriodo(true); toast('Eliminado.'); } catch (e) { toast(traducirError(e), 6000); } finally { cargando(false); } };
   },
@@ -444,6 +482,7 @@ document.addEventListener('change', async e => {
   if (t.id === 'fveh') { A.f.veh = t.value; A.lim = 60; renderPanel(); }
   else if (t.id === 'fq') { A.f.q = t.value; A.lim = 60; renderPanel(); }
   else if (t.id === 'fn') { A.f.n = t.value.trim(); renderPanel(); }
+  else if (t.id === 'telem') { const v = t.value.trim(); if (v && !/^[\d\s+()-]{6,20}$/.test(v)) { toast('Revisá el teléfono: solo números, espacios y +.'); return; } try { await A.db.guardarConfig('telefono_emergencia', v); A.cat.config.telefono_emergencia = v; toast(v ? 'Teléfono guardado. Los choferes lo ven al marcar una emergencia.' : 'Teléfono borrado.'); } catch (err) { toast(traducirError(err)); } }
   else if (t.id === 'umbral') { const v = parseInt(t.value, 10); if (v >= 5 && v <= 100) { try { await A.db.guardarConfig('umbral_diferencia', v); A.cat.config.umbral_diferencia = v; renderPanel(); } catch (err) { toast(traducirError(err)); } } }
   else if (t.dataset.tk != null || ['tnom', 'toc', 'tdesde'].includes(t.id)) { guardarTarCampos(); if (t.dataset.tk != null) renderPanel(); }
 });

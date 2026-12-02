@@ -107,9 +107,9 @@ async function pdfGeneral(o) {
     let D;
     if (A.desde && d.getTime() === A.desde.getTime() && h.getTime() === A.hasta.getTime()) D = A.per;
     else D = prep(await A.db.periodo(d.toISOString(), h.toISOString()));
-    if (o.veh) { const f = x => x.vehiculo_id === o.veh; D = prep({ turnos: D.turnos.filter(f), vales: D.vales.filter(f), marcas: D.marcas.filter(f), cargas: D.cargas.filter(f), checks: (D.checks || []).filter(f), revisadas: D.revisadas }); }
+    if (o.veh) { const f = x => x.vehiculo_id === o.veh; D = prep({ turnos: D.turnos.filter(f), vales: D.vales.filter(f), marcas: D.marcas.filter(f), cargas: D.cargas.filter(f), checks: (D.checks || []).filter(f), novedades: (D.novedades || []).filter(f), revisadas: D.revisadas }); }
     const enRango = x => { const t = new Date(x); return t >= d && t < h; };
-    D = prep({ ...D, turnos: D.turnos.filter(t => enRango(t.inicio)), vales: D.vales.filter(v => enRango(v.inicio)), checks: (D.checks || []).filter(c => enRango(c.hora)) });
+    D = prep({ ...D, turnos: D.turnos.filter(t => enRango(t.inicio)), vales: D.vales.filter(v => enRango(v.inicio)), checks: (D.checks || []).filter(c => enRango(c.hora)), novedades: (D.novedades || []).filter(n => enRango(n.hora)) });
     const st = Object.values(stats(D)).filter(x => !o.veh || x.v.id === o.veh), sec = o.sec;
     const per = fFechaL(d) + ' al ' + fFechaL(new Date(h - 864e5)), vtxt = o.veh ? V(o.veh).patente + ' · ' + V(o.veh).chofer_nombre : 'Toda la flota';
     const doc = nuevoDoc(); let y = encabezado(doc, 'Informe general', per + ' · ' + vtxt);
@@ -134,6 +134,11 @@ async function pdfGeneral(o) {
       const ult = {}; ck.forEach(c => { if (!ult[c.vehiculo_id] || c.hora > ult[c.vehiculo_id].hora) ult[c.vehiculo_id] = c; });
       const sv = Object.values(ult).filter(c => c.km_proximo_service && c.km);
       if (sv.length) { y = seccion(doc, y, 'Service por vehículo (según el último check)'); y = tabla(doc, y, ['Patente', 'Km actual', 'Último service', 'Próximo service', 'Estado'], sv.map(c => { const f = c.km_proximo_service - c.km; return [V(c.vehiculo_id).patente, nf(c.km), c.km_service ? nf(c.km_service) : '—', nf(c.km_proximo_service), f <= 0 ? 'VENCIDO' : f <= 1000 ? 'Faltan ' + nf(f) + ' km' : 'OK (faltan ' + nf(f) + ' km)']; }), { columnStyles: numCols([1, 2, 3]) }); }
+    }
+    if (sec.nov) {
+      const nv = D.novedades.slice().sort((a, b) => a.hora.localeCompare(b.hora)), ne = nv.filter(n => n.emergencia).length;
+      y = seccion(doc, y, `Novedades y emergencias (${nv.length}${ne ? ', ' + ne + ' emergencia' + (ne > 1 ? 's' : '') : ''})`);
+      y = nv.length ? tabla(doc, y, ['Fecha', 'Patente', 'Chofer', 'Qué pasó', 'Detalle', 'Estado'], nv.map(n => [fFecha(n.hora) + ' ' + fHora(n.hora), V(n.vehiculo_id).patente, CH(n), (n.emergencia ? 'EMERGENCIA: ' : '') + novTipo(n.tipo), n.descripcion + ((n.fotos || []).length ? ` (${n.fotos.length} foto${n.fotos.length > 1 ? 's' : ''})` : '') + (n.nota_admin ? '\nAdministración: ' + n.nota_admin : ''), n.revisada ? 'Revisada' : 'Sin revisar']), { columnStyles: { 0: { cellWidth: 22 }, 1: { cellWidth: 20 }, 2: { cellWidth: 28 }, 3: { cellWidth: 34, fontStyle: 'bold' }, 5: { cellWidth: 20 } } }) : (doc.setFont('helvetica', 'normal'), doc.setFontSize(9), doc.text(pt('No se registraron novedades en el período.'), 14, y + 4), y + 12);
     }
     if (sec.km) {
       y = seccion(doc, y, 'Km por vehículo');

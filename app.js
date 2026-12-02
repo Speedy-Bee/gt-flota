@@ -15,6 +15,9 @@ const PLATE = (p, big) => `<span class="plate${big ? ' big' : ''}">${esc(p)}</sp
 const ODO = n => `<span class="odo">${nf(n)}</span>`;
 const CORTO = { celulosa: 'Viaje corto celulosa', piray: 'Viaje corto Piray', gestion: 'Gestión planta celulosa' };
 const CHECK_ITEMS = [['exterior', 'Verificación exterior'], ['limpia', 'Limpiaparabrisas y escobillas (delantera y trasera)'], ['espejos', 'Espejos retrovisores'], ['neumaticos', 'Estado de neumáticos'], ['luces', 'Funcionamiento de luces'], ['rastreo', 'Sistema de rastreo satelital (GPS/GPRS)'], ['extintor', 'Extintor ABC (operativo, fecha vigente)'], ['triangulo', 'Triángulo de seguridad (balizas portátiles)'], ['cinturones', 'Cinturones de seguridad'], ['apoyacabezas', 'Apoyacabezas en plazas habilitadas'], ['chaleco', 'Chaleco reflectante / EPP'], ['botiquin', 'Botiquín de primeros auxilios (elementos y vencimiento)'], ['kit', 'Kit de ruedas (auxilio, criquet, llave)']];
+const NOV_TIPOS = [['pinchadura', 'Pinchadura de neumático'], ['rayon', 'Rayón o golpe en la carrocería'], ['choque', 'Choque o accidente'], ['falla', 'Falla mecánica'], ['pasajero', 'Problema con un pasajero'], ['control', 'Control policial o multa'], ['salud', 'Problema de salud'], ['otro', 'Otra novedad']];
+const novTipo = k => (NOV_TIPOS.find(t => t[0] === k) || [k, 'Novedad'])[1];
+const telEmergencia = () => String((A.cat && A.cat.config && A.cat.config.telefono_emergencia) || '').replace(/[^\d+]/g, '');
 const TURNOS_LAB = ['05 a 13 hs', '13 a 21 hs', '14 a 22 hs', '07:30 a 16:30 hs', '05 a 09 hs y 17 a 21 hs (turno cortado)', 'Otro (aclarar en observaciones)'];
 const recNombre = r => !r ? '' : r.tipo === 'km' ? `${r.origen} → ${r.destino}` : (CORTO[r.tipo] || r.origen + ' ' + r.destino);
 const hace = d => { const s = (Date.now() - new Date(d)) / 1000; if (s < 60) return 'hace ' + Math.max(1, Math.round(s)) + ' s'; if (s < 3600) return 'hace ' + Math.round(s / 60) + ' min'; if (s < 86400) return 'hace ' + Math.round(s / 3600) + ' h'; return fFecha(d) + ' ' + fHora(d); };
@@ -186,7 +189,7 @@ async function iniciarChofer() {
   clearInterval(A.chTimer); A.chTimer = setInterval(() => { if (A.pant === 'home' && $('#pbody')) renderChofer(); }, 30000);
 }
 async function recargarChofer() {
-  try { A.est = await A.db.miEstado(A.vid); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [] } }; }
+  try { A.est = await A.db.miEstado(A.vid); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [], novedades: [] } }; }
   renderChofer();
 }
 function campoFoto(label, req, key) {
@@ -204,17 +207,18 @@ function renderChofer() {
   if (p === 'home') {
     const it = [...E.hoy.vales.map(x => [x.inicio, `${fHora(x.inicio)} ${esc(x.descripcion)}`, x.fin ? (x.foto ? '<span class="tag ok">Con foto</span>' : '<span class="tag w">Sin foto</span>') : '<span class="tag p">En curso</span>']),
       ...E.hoy.marcas.map(x => [x.hora, `${fHora(x.hora)} ${esc(x.tipo)}`, '<span class="tag ok">Registrado</span>']),
-      ...E.hoy.cargas.map(x => [x.hora, `${fHora(x.hora)} Combustible ${nf(x.litros, 1)} L`, x.foto ? '<span class="tag ok">Con ticket</span>' : '<span class="tag w">Sin ticket</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
+      ...E.hoy.cargas.map(x => [x.hora, `${fHora(x.hora)} Combustible ${nf(x.litros, 1)} L`, x.foto ? '<span class="tag ok">Con ticket</span>' : '<span class="tag w">Sin ticket</span>']),
+      ...(E.hoy.novedades || []).map(x => [x.hora, `${fHora(x.hora)} ${esc(novTipo(x.tipo))}`, x.revisada ? '<span class="tag ok">Vista por administración</span>' : x.emergencia ? '<span class="tag w">Emergencia enviada</span>' : '<span class="tag b">Enviada</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
     h = `<p style="margin:0 0 6px">Hola, <strong>${esc((v.chofer_nombre || A.perfil.nombre || '').split(' ')[0] || 'chofer')}</strong></p>
     <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(v.patente, true)}<div><strong>${esc(v.modelo)}</strong><div class="small muted">${v.tipo} · ${v.combustible}</div></div></div>`;
     if (!tu) {
-      h += `<div class="vcard small muted">No tenés un turno abierto.</div><button class="big-btn" data-ch="check">Iniciar turno</button><button class="big-btn alt" data-ch="comb">Cargar combustible</button>`;
+      h += `<div class="vcard small muted">No tenés un turno abierto.</div><button class="big-btn" data-ch="check">Iniciar turno</button><button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>`;
     } else {
       const nv = E.hoy.vales.filter(x => x.turno_id === tu.id).length;
       h += `<div class="vcard on"><div class="small muted">Turno abierto ${diaKey(tu.inicio) !== diaKey(new Date()) ? 'el ' + fFecha(tu.inicio) + ' ' : ''}desde las ${fHora(tu.inicio)}</div><div>Odómetro al iniciar ${ODO(tu.odo_ini)}</div>${auto ? `<div class="small">${nv} viaje${nv === 1 ? '' : 's'} cargado${nv === 1 ? '' : 's'} hoy</div>` : ''}<div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div></div>`;
       if (auto) h += cu ? `<div class="vcard on live"><div class="small muted">Viaje en curso desde las ${fHora(cu.inicio)}</div><strong style="font-size:19px">${esc(cu.descripcion)}</strong><div class="small">${cu.pasajeros.length} pasajero${cu.pasajeros.length === 1 ? '' : 's'} · ${nf(cu.km)} km</div><button class="big-btn" data-ch="fin">Finalizar viaje</button></div>` : `<button class="big-btn" data-ch="nuevo">Iniciar viaje</button>`;
       else h += `<button class="big-btn" data-ch="marca">Marcar servicio</button>`;
-      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu ? 'disabled' : ''}>Cerrar turno</button>${cu ? '<p class="small muted">Para cerrar el turno, primero finalizá el viaje en curso.</p>' : ''}`;
+      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu ? 'disabled' : ''}>Cerrar turno</button>${cu ? '<p class="small muted">Para cerrar el turno, primero finalizá el viaje en curso.</p>' : ''}<button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>`;
     }
     h += `<h3 style="margin-top:18px">Hoy</h3>${it.map(i => `<div class="opt"><span>${i[1]}</span>${i[2]}</div>`).join('') || '<p class="muted small">Todavía no registraste nada hoy.</p>'}
       <p class="small muted" style="margin-top:24px">${esc(v.chofer_nombre)} · GT Flota ${VERSION}${A.db.demo ? ' · modo demo' : ''}</p>`;
@@ -260,6 +264,17 @@ function renderChofer() {
     <label class="field"><span>Importe ($)</span><input id="cimp" type="number" inputmode="decimal" step="0.01" min="0" value="${tv('cimp')}"></label>
     <label class="field"><span>Kilometraje del tablero</span><input id="codo" type="number" inputmode="numeric" min="0" value="${tv('codo')}"></label>
     ${campoFoto('Foto del ticket (obligatoria)')}<button class="big-btn" data-ch="guardarComb" ${A.tmp.foto ? '' : 'disabled'}>Guardar carga</button>`;
+  } else if (p === 'nov') {
+    const em = A.tmp.emer === true, tel = telEmergencia(), fts = ['fn1', 'fn2', 'fn3'], nf_ = fts.findIndex(k => !A.tmp[k]);
+    h = `${back}<h3>Novedad o emergencia</h3><p class="small muted" style="margin-top:-4px">Dejá registrado cualquier percance de la jornada. Queda como antecedente y le llega a administración.</p>
+    <p class="small muted" style="margin:10px 0 0">¿Qué pasó?</p>${NOV_TIPOS.map(([k, l]) => `<button class="opt" data-nt="${k}" aria-pressed="${A.tmp.nt === k}"><span>${l}</span></button>`).join('')}
+    <div class="ckrow" style="margin-top:10px"><span><strong>¿Es una emergencia?</strong><br><span class="small muted">Necesitás ayuda o el vehículo no puede seguir.</span></span><div class="ckbtn"><button data-ne="0" aria-pressed="${A.tmp.emer === false}">No</button><button class="no" data-ne="1" aria-pressed="${em}">Sí, es urgente</button></div></div>
+    ${em ? `<div class="vcard nov-em"><strong>Si hay heridos o peligro, llamá primero al 911.</strong><a class="big-btn sos" href="tel:911">Llamar al 911</a>${tel ? `<a class="big-btn alt" href="tel:${esc(tel)}">Llamar a administración</a>` : ''}</div>` : ''}
+    <label class="field"><span>Contá qué pasó</span><textarea id="ndesc" rows="4" maxlength="2000" placeholder="Ej.: pinché la rueda delantera izquierda en Ruta 12, km 1.580. Cambié por el auxilio.">${tv('ndesc')}</textarea></label>
+    <label class="field"><span>Kilometraje del tablero (opcional)</span><input id="nodo" type="number" inputmode="numeric" min="0" value="${tv('nodo')}"></label>
+    <div class="fotos-nov">${fts.filter((k, i) => A.tmp[k] || i === nf_).map((k, i) => campoFoto(i ? 'Otra foto (opcional)' : 'Foto del daño o de lo que pasó (opcional)', 0, k)).join('')}</div>
+    <button class="big-btn${em ? ' sos' : ''}" data-ch="guardarNov" ${A.tmp.nt && typeof A.tmp.emer === 'boolean' ? '' : 'disabled'}>${em ? 'Enviar emergencia' : 'Guardar novedad'}</button>
+    <p class="small muted">Se guarda la hora y la ubicación del momento.</p>`;
   } else if (p === 'ok') {
     h = `<div style="text-align:center;padding-top:50px"><div style="font-size:54px;color:var(--ok)">✓</div><h3>${esc(A.tmp.msg)}</h3><div class="stamp">${esc(A.tmp.det)}</div><button class="big-btn" data-ch="home">Listo</button></div>`;
   } else { A.pant = 'home'; return renderChofer(); }
@@ -280,6 +295,17 @@ const accChofer = {
     if (/^Otro/.test(A.tmp.tlab || '') && !obs) { toast('Aclará el turno laboral en observaciones.', 5000); $('#obs') && $('#obs').focus(); return; }
     A.pant = 'tIni'; renderChofer(); window.scrollTo(0, 0);
   },
+  nov: () => irA('nov'),
+  guardarNov: () => ocupado(async () => {
+    guardarCampos(); const desc = (A.tmp.ndesc || '').trim(), odo = parseInt(A.tmp.nodo, 10), em = A.tmp.emer === true;
+    if (!A.tmp.nt) throw new Error('Elegí qué pasó.');
+    if (typeof A.tmp.emer !== 'boolean') throw new Error('Indicá si es una emergencia.');
+    if (desc.length < 5) { $('#ndesc') && $('#ndesc').focus(); throw new Error('Contá brevemente qué pasó.'); }
+    const g = await ubicAhora(), fotos = [];
+    for (const k of ['fn1', 'fn2', 'fn3']) { const f = await subirTmpFoto('novedad', k); if (f) fotos.push(f); }
+    await A.db.novedad({ vehiculo_id: A.vid, chofer_id: A.perfil.id, tipo: A.tmp.nt, emergencia: em, descripcion: desc, odometro: odo >= 0 ? odo : null, fotos, lat: g && g.lat, lng: g && g.lng });
+    okChofer(em ? 'Emergencia enviada a administración' : 'Novedad registrada', novTipo(A.tmp.nt) + ' · ' + fHora(new Date()));
+  }, 'Enviando…'),
   tIni: () => irA('check'), tFin: () => irA('tFin'), nuevo: () => irA('nuevo'), fin: () => irA('fin'), comb: () => irA('comb'), marca: () => irA('marca'),
   abrirTurno: () => ocupado(async () => {
     const o = parseInt($('#odo').value, 10), u = A.est.cierre;
@@ -326,6 +352,8 @@ document.addEventListener('click', e => {
   const c = e.target.closest('[data-cerrar]'); if (c) { cerrarModal(); return; }
   const ck = e.target.closest('[data-ck]');
   if (ck && $('#pbody')) { e.preventDefault(); (A.tmp.items = A.tmp.items || {})[ck.dataset.ck] = ck.dataset.v === '1'; ck.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === ck))); return; }
+  const nt = e.target.closest('[data-nt],[data-ne]');
+  if (nt && $('#pbody') && A.pant === 'nov') { e.preventDefault(); guardarCampos(); if (nt.dataset.nt) A.tmp.nt = nt.dataset.nt; else A.tmp.emer = nt.dataset.ne === '1'; renderChofer(); return; }
   const b = e.target.closest('[data-ch],[data-rec],[data-marca]');
   if (!b || b.disabled || !$('#pbody')) return;
   e.preventDefault();

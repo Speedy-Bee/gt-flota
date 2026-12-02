@@ -186,3 +186,13 @@ footer{border-top:1px solid var(--line);font-size:14px;color:var(--mut);backgrou
 .acts-c{display:flex;flex-wrap:wrap;gap:4px;min-width:64px}
 .map-aviso{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:500;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--sh);padding:14px 16px;max-width:360px;font-size:15px;text-align:center}
 #map{position:relative}
+/* 1.0.6 · novedades y emergencias */
+.big-btn.nov{background:var(--warnbg);color:var(--warn);border:1.5px solid var(--warn)}
+.big-btn.sos{background:#c92a2a;color:#fff}
+a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration:none}
+.vcard.nov-em{border-color:#c92a2a;background:var(--warnbg)}
+.vcard.nov-em .big-btn{margin:10px 0 0}
+.alert.t-emer{border-left-color:#c92a2a;background:var(--warnbg)}
+.alert.t-nov{border-left-color:#e8a90c}
+.nov-fotos{display:flex;gap:6px;flex-wrap:wrap}
+.tag.em{background:#c92a2a;color:#fff}

@@ -66,27 +66,29 @@ class SupaDB {
   }
   async periodo(desde, hasta) {
     const q = `and(inicio.gte."${desde}",inicio.lt."${hasta}"),fin.is.null`;
-    const [turnos, vales, marcas, cargas, revisadas, checks] = await Promise.all([
+    const [turnos, vales, marcas, cargas, revisadas, checks, novedades] = await Promise.all([
       this._all(() => this.sb.from('turnos').select('*').or(q).order('inicio')),
       this._all(() => this.sb.from('vales').select('*').or(q).order('inicio')),
       this._all(() => this.sb.from('marcas').select('*').gte('hora', desde).lt('hora', hasta).order('hora')),
       this._all(() => this.sb.from('cargas').select('*').gte('hora', desde).lt('hora', hasta).order('hora')),
       this._all(() => this.sb.from('alertas_revisadas').select('clave')),
-      this._all(() => this.sb.from('checks').select('*').gte('hora', desde).lt('hora', hasta).order('hora'))]);
-    return { turnos, vales, marcas, cargas, checks, revisadas: revisadas.map(r => r.clave) };
+      this._all(() => this.sb.from('checks').select('*').gte('hora', desde).lt('hora', hasta).order('hora')),
+      this._all(() => this.sb.from('novedades').select('*').or(`and(hora.gte."${desde}",hora.lt."${hasta}"),revisada.is.null`).order('hora'))]);
+    return { turnos, vales, marcas, cargas, checks, novedades, revisadas: revisadas.map(r => r.clave) };
   }
   async miEstado(vid) {
     const hoy = new Date(); hoy.setHours(0, 0, 0, 0); const h = hoy.toISOString();
     const s = this.sb;
-    const [turno, cierre, vale, vales, cargas, marcas, ultimoCheck] = await Promise.all([
+    const [turno, cierre, vale, vales, cargas, marcas, ultimoCheck, novedades] = await Promise.all([
       s.from('turnos').select('*').eq('vehiculo_id', vid).is('fin', null).maybeSingle(),
       s.from('turnos').select('*').eq('vehiculo_id', vid).not('fin', 'is', null).order('fin', { ascending: false }).limit(1).maybeSingle(),
       s.from('vales').select('*').eq('vehiculo_id', vid).is('fin', null).maybeSingle(),
       s.from('vales').select('*').eq('vehiculo_id', vid).gte('inicio', h).order('inicio'),
       s.from('cargas').select('*').eq('vehiculo_id', vid).gte('hora', h).order('hora'),
       s.from('marcas').select('*').eq('vehiculo_id', vid).gte('hora', h).order('hora'),
-      s.from('checks').select('turno_laboral,km_service,km_proximo_service').eq('vehiculo_id', vid).order('hora', { ascending: false }).limit(1).maybeSingle()].map(p => p.then(r => this._d(r))));
-    return { turno, cierre, vale, ultimoCheck, hoy: { vales, cargas, marcas } };
+      s.from('checks').select('turno_laboral,km_service,km_proximo_service').eq('vehiculo_id', vid).order('hora', { ascending: false }).limit(1).maybeSingle(),
+      s.from('novedades').select('id,hora,tipo,emergencia,revisada').eq('vehiculo_id', vid).gte('hora', h).order('hora')].map(p => p.then(r => this._d(r))));
+    return { turno, cierre, vale, ultimoCheck, hoy: { vales, cargas, marcas, novedades } };
   }
   async valesDeTurno(turnoId) { return this._d(await this.sb.from('vales').select('*').eq('turno_id', turnoId).order('inicio')); }
   async abrirTurno(o) {
@@ -97,6 +99,7 @@ class SupaDB {
   async finalizarVale(id, o) { return this._d(await this.sb.from('vales').update(o).eq('id', id).select().single()); }
   async marcar(o) { return this._d(await this.sb.from('marcas').insert(o).select().single()); }
   async cargar(o) { return this._d(await this.sb.from('cargas').insert(o).select().single()); }
+  async novedad(o) { return this._d(await this.sb.from('novedades').insert(o).select().single()); }
   async subirFoto(vid, blob, tipo) {
     const d = new Date(), path = `${vid}/${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}/${tipo}-${Date.now()}.jpg`;
     this._d(await this.sb.storage.from('fotos').upload(path, blob, { contentType: 'image/jpeg', upsert: false }));
@@ -123,7 +126,7 @@ class SupaDB {
   }
   onCambios(cb) {
     const ch = this.sb.channel('gt-cambios');
-    ['turnos', 'vales', 'cargas', 'marcas', 'checks'].forEach(t => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb(t)));
+    ['turnos', 'vales', 'cargas', 'marcas', 'checks', 'novedades'].forEach(t => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb(t)));
     ch.subscribe();
   }
   async revisar(clave) { this._d(await this.sb.from('alertas_revisadas').upsert({ clave })); }
@@ -146,6 +149,18 @@ class SupaDB {
 /* ===================================================================== */
 const DEMO_CENTRO = [-26.02, -54.61];
 
+// Novedades de ejemplo para el modo demo (percances de la jornada)
+function demoNovedades(S) {
+  const vs = S.vehiculos.filter(v => v.activo !== false), hoy = new Date(), dia = (d, h, m) => { const x = new Date(hoy); x.setDate(x.getDate() - d); x.setHours(h, m, 0, 0); return x.toISOString(); };
+  const ej = [
+    [0, 0, 9, 42, 'pinchadura', false, 'Pinché la rueda trasera derecha en el acceso a planta. Cambié por el auxilio, hay que reparar la cubierta.', ['demo:novedad'], null],
+    [1, 1, 16, 5, 'rayon', false, 'Me rayaron la puerta del acompañante en el estacionamiento de la planta. No vi quién fue.', [], dia(0, 8, 10)],
+    [2, 3, 7, 18, 'choque', true, 'Un auto me tocó de atrás en la rotonda de Ruta 12. Sin heridos. Tengo los datos del otro conductor.', ['demo:novedad', 'demo:novedad'], null],
+    [3, 6, 11, 30, 'falla', false, 'Se encendió la luz del aceite. Lo llevé despacio hasta la base.', [], dia(5, 9, 0)],
+    [0, 9, 18, 40, 'control', false, 'Control policial en el puesto de Eldorado. Pidieron papeles del vehículo, todo en orden.', [], dia(8, 9, 0)]];
+  return ej.filter(e => vs[e[0]]).map(([vi, d, h, m, tipo, emer, desc, fotos, rev]) => { const v = vs[vi], hora = dia(d, h, m), tu = S.turnos.find(t => t.vehiculo_id === v.id && t.inicio <= hora && (!t.fin || t.fin >= hora));
+    return { id: 'nov-' + uid(), vehiculo_id: v.id, chofer_id: 'u-' + v.id, chofer_nombre: v.chofer_nombre, turno_id: tu ? tu.id : null, hora, tipo, emergencia: emer, descripcion: desc, odometro: null, fotos, lat: DEMO_CENTRO[0] + (vi - 2) * .01, lng: DEMO_CENTRO[1] + (d - 3) * .008, revisada: rev, nota_admin: rev ? 'Visto. Se coordinó la reparación.' : '', editado: null }; });
+}
 function demoSeed() {
   let seed = 11; const r = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   const pick = a => a[Math.floor(r() * a.length)], ri = (a, b) => a + Math.floor(r() * (b - a + 1));
@@ -216,7 +231,7 @@ function demoSeed() {
 }
 
 function demoFoto(tipo) {
-  const L = { vale: ['VALE FIRMADO', 'Foto de ejemplo (modo demo)', '', 'Firma del pasajero'], ticket: ['TICKET DE COMBUSTIBLE', 'Foto de ejemplo (modo demo)', 'Cuenta corriente empresa'], tablero: ['TABLERO', 'Foto de ejemplo (modo demo)', 'Odómetro'] }[tipo] || ['FOTO'];
+  const L = { vale: ['VALE FIRMADO', 'Foto de ejemplo (modo demo)', '', 'Firma del pasajero'], ticket: ['TICKET DE COMBUSTIBLE', 'Foto de ejemplo (modo demo)', 'Cuenta corriente empresa'], tablero: ['TABLERO', 'Foto de ejemplo (modo demo)', 'Odómetro'], novedad: ['FOTO DE LA NOVEDAD', 'Foto de ejemplo (modo demo)', 'Daño o percance registrado'] }[tipo] || ['FOTO'];
   const dark = tipo === 'tablero';
   const tx = L.map((l, i) => `<text x="20" y="${44 + i * 30}" font-family="Arial" font-size="${i ? 16 : 20}" font-weight="${i ? 400 : 700}" fill="${dark ? '#f4f1e6' : '#222'}">${l}</text>`).join('');
   const sign = tipo === 'vale' ? '<path d="M180 200c14-30 26 18 42-6s18 14 34-4 20 8 30-6" stroke="#1c3f94" stroke-width="2.5" fill="none"/>' : '';
@@ -228,12 +243,13 @@ class DemoDB {
     this.demo = true; this.k = 'gtflota-demo-v1'; this.ks = 'gtflota-demo-sesion'; this.cbU = []; this.cbC = [];
     let s = null; try { s = JSON.parse(localStorage.getItem(this.k)); } catch (e) { }
     this.s = s && s.vehiculos && s.checks ? s : demoSeed();
+    if (!this.s.novedades) this.s.novedades = demoNovedades(this.s);
     this._initPos(); this._save();
     setInterval(() => this._tick(), 5000);
   }
   _save() { try { localStorage.setItem(this.k, JSON.stringify(this.s)); } catch (e) { } }
   _emit() { this.cbC.forEach(f => f()); }
-  reiniciar() { this.s = demoSeed(); this._initPos(); this._save(); }
+  reiniciar() { this.s = demoSeed(); this.s.novedades = demoNovedades(this.s); this._initPos(); this._save(); }
   _initPos() {
     const S = this.s; S.ubic = S.ubic || {}; S.pos = S.pos || {};
     S.turnos.filter(t => !t.fin).forEach((t, i) => {
@@ -280,14 +296,14 @@ class DemoDB {
   }
   async periodo(desde, hasta) {
     const S = this.s, en = x => x >= desde && x < hasta;
-    return clone({ turnos: S.turnos.filter(t => en(t.inicio) || !t.fin), vales: S.vales.filter(v => en(v.inicio) || !v.fin), marcas: S.marcas.filter(m => en(m.hora)), cargas: S.cargas.filter(c => en(c.hora)), checks: S.checks.filter(c => en(c.hora)), revisadas: S.revisadas });
+    return clone({ turnos: S.turnos.filter(t => en(t.inicio) || !t.fin), vales: S.vales.filter(v => en(v.inicio) || !v.fin), marcas: S.marcas.filter(m => en(m.hora)), cargas: S.cargas.filter(c => en(c.hora)), checks: S.checks.filter(c => en(c.hora)), novedades: S.novedades.filter(n => en(n.hora) || !n.revisada), revisadas: S.revisadas });
   }
   async miEstado(vid) {
     const S = this.s, h = new Date(); h.setHours(0, 0, 0, 0); const hi = h.toISOString();
     const cerr = S.turnos.filter(t => t.vehiculo_id === vid && t.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop() || null;
     const uc = S.checks.filter(c => c.vehiculo_id === vid).sort((a, b) => a.hora.localeCompare(b.hora)).pop() || null;
     return clone({ turno: S.turnos.find(t => t.vehiculo_id === vid && !t.fin) || null, cierre: cerr, vale: S.vales.find(v => v.vehiculo_id === vid && !v.fin) || null, ultimoCheck: uc,
-      hoy: { vales: S.vales.filter(v => v.vehiculo_id === vid && v.inicio >= hi), cargas: S.cargas.filter(c => c.vehiculo_id === vid && c.hora >= hi), marcas: S.marcas.filter(m => m.vehiculo_id === vid && m.hora >= hi) } });
+      hoy: { vales: S.vales.filter(v => v.vehiculo_id === vid && v.inicio >= hi), cargas: S.cargas.filter(c => c.vehiculo_id === vid && c.hora >= hi), marcas: S.marcas.filter(m => m.vehiculo_id === vid && m.hora >= hi), novedades: S.novedades.filter(n => n.vehiculo_id === vid && n.hora >= hi) } });
   }
   async valesDeTurno(id) { return clone(this.s.vales.filter(v => v.turno_id === id)); }
   async abrirTurno(o) {
@@ -315,6 +331,11 @@ class DemoDB {
   async finalizarVale(id, o) { const v = this.s.vales.find(v => v.id === id); Object.assign(v, o); this._save(); this._emit(); return clone(v); }
   async marcar(o) { const m = { id: 'mar-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o }; this.s.marcas.push(m); this._save(); this._emit(); return clone(m); }
   async cargar(o) { const c = { id: 'car-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o }; this.s.cargas.push(c); this._save(); this._emit(); return clone(c); }
+  async novedad(o) {
+    const S = this.s, tu = S.turnos.find(t => t.vehiculo_id === o.vehiculo_id && !t.fin);
+    const n = { id: 'nov-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (S.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, turno_id: tu ? tu.id : null, revisada: null, nota_admin: '', editado: null, fotos: [], ...o };
+    S.novedades.push(n); this._save(); this._emit(); return clone(n);
+  }
   async subirFoto(vid, blob) { return new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); }); }
   async fotoURL(path) { if (!path) return null; if (path.startsWith('demo:')) return demoFoto(path.slice(5)); return path; }
   async registrarDispositivo() { return 'demo-token'; }
@@ -338,7 +359,8 @@ class DemoDB {
   async guardar(tabla, o) {
     const arr = this.s[tabla];
     if (tabla === 'vehiculos' && arr.some(v => v.id !== o.id && normPat(v.patente) === normPat(o.patente))) throw new Error('Ya existe un vehículo con esa patente.');
-    if (o.id != null) { const x = arr.find(x => String(x.id) === String(o.id)); if (!x) throw new Error('No se pudo guardar (ya no existe).'); Object.assign(x, o, ['turnos', 'vales', 'cargas', 'marcas', 'checks'].includes(tabla) ? { editado: new Date().toISOString() } : {}); o = x; }
+    if (o.id != null) { const x = arr.find(x => String(x.id) === String(o.id)); if (!x) throw new Error('No se pudo guardar (ya no existe).'); const soloRevision = tabla === 'novedades' && Object.keys(o).every(k => ['id', 'revisada', 'nota_admin'].includes(k));
+      Object.assign(x, o, ['turnos', 'vales', 'cargas', 'marcas', 'checks', 'novedades'].includes(tabla) && !soloRevision ? { editado: new Date().toISOString() } : {}); o = x; }
     else { o = { ...o, id: tabla.slice(0, 3) + '-' + uid() }; arr.push(o); }
     if (tabla === 'turnos') this._gaps(o.vehiculo_id);
     this._save(); this._emit(); return clone(o);
@@ -346,9 +368,9 @@ class DemoDB {
   _gaps(vid) { const ts = this.s.turnos.filter(t => t.vehiculo_id === vid).sort((a, b) => a.inicio.localeCompare(b.inicio)); ts.forEach((t, i) => { const p = ts[i - 1]; t.gap = p && p.odo_fin != null ? Math.max(0, t.odo_ini - p.odo_fin) : 0; }); }
   async borrar(tabla, id) {
     const S = this.s, arr = S[tabla], i = arr.findIndex(x => String(x.id) === String(id)); if (i < 0) throw new Error('Ya no existe.');
-    if (tabla === 'vehiculos' && ['turnos', 'vales', 'cargas', 'marcas'].some(t => S[t].some(x => x.vehiculo_id === id))) throw new Error('No se puede eliminar porque tiene registros asociados (turnos, vales o cargas). Desactivalo en su lugar.');
+    if (tabla === 'vehiculos' && ['turnos', 'vales', 'cargas', 'marcas', 'novedades'].some(t => S[t].some(x => x.vehiculo_id === id))) throw new Error('No se puede eliminar porque tiene registros asociados (turnos, vales o cargas). Desactivalo en su lugar.');
     const [x] = arr.splice(i, 1);
-    if (tabla === 'turnos') { S.checks = S.checks.filter(c => c.turno_id !== id); S.vales.forEach(v => { if (v.turno_id === id) v.turno_id = null; }); this._gaps(x.vehiculo_id); }
+    if (tabla === 'turnos') { S.checks = S.checks.filter(c => c.turno_id !== id); S.novedades.forEach(n => { if (n.turno_id === id) n.turno_id = null; }); S.vales.forEach(v => { if (v.turno_id === id) v.turno_id = null; }); this._gaps(x.vehiculo_id); }
     this._save(); this._emit();
   }
   async borrarChofer(vid) { const v = this.s.vehiculos.find(v => v.id === vid); if (v) v.chofer_nombre = ''; (this.s.sinAcceso = this.s.sinAcceso || []).push(vid); this._save();
