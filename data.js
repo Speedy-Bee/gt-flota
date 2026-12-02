@@ -222,7 +222,7 @@ function demoSeed() {
         odo[v.id] = odoIni + real; acc[v.id] += real + gap;
         if (acc[v.id] >= ri(330, 420)) {
           let lt = acc[v.id] / v.consumo_ref * (1 + (r() - .5) * .08); if (v.id === 'veh-6') lt *= 1.27;
-          cargas.push({ id: 'car-' + uid(), vehiculo_id: v.id, chofer_id: 'u-' + v.id, hora: at(dia, ri(hIni + 60, hFin - 30)).toISOString(), estacion: pick(est), litros: +lt.toFixed(1), importe: Math.round(lt * 1390), odometro: odoIni + Math.round(real / 2), foto: r() < .96 ? 'demo:ticket' : null });
+          cargas.push({ id: 'car-' + uid(), vehiculo_id: v.id, chofer_id: 'u-' + v.id, hora: at(dia, ri(hIni + 60, hFin - 30)).toISOString(), estacion: pick(est), litros: +lt.toFixed(1), precio_litro: 2690, importe: Math.round(lt * 2690 * 100) / 100, odometro: odoIni + Math.round(real / 2), foto: r() < .96 ? 'demo:ticket' : null });
           acc[v.id] = 0;
         }
       } else if (!sat) {
@@ -350,7 +350,7 @@ class DemoDB {
   }
   async finalizarVale(id, o) { const v = this.s.vales.find(v => v.id === id); Object.assign(v, o); this._save(); this._emit(); return clone(v); }
   async marcar(o) { const m = { id: 'mar-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o }; this.s.marcas.push(m); this._save(); this._emit(); return clone(m); }
-  async cargar(o) { const c = { id: 'car-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o }; this.s.cargas.push(c); this._save(); this._emit(); return clone(c); }
+  async cargar(o) { if (o.precio_litro != null) o = { ...o, importe: Math.round(o.litros * o.precio_litro * 100) / 100 }; const c = { id: 'car-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o }; this.s.cargas.push(c); this._save(); this._emit(); return clone(c); }
   async novedad(o) {
     const S = this.s, tu = S.turnos.find(t => t.vehiculo_id === o.vehiculo_id && !t.fin);
     const n = { id: 'nov-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (S.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, turno_id: tu ? tu.id : null, revisada: null, nota_admin: '', editado: null, fotos: [], ...o };

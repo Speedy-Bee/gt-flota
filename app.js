@@ -270,7 +270,8 @@ function renderChofer() {
     h = `${back}<h3>Carga de combustible</h3><div class="vcard small">Vehículo ${PLATE(v.patente)} · ${v.combustible}</div>
     <label class="field"><span>Estación</span><input id="cest" value="${tv('cest')}" list="estaciones" placeholder="Ej.: YPF Ruta 12"><datalist id="estaciones"><option>YPF</option><option>Axion</option><option>Shell</option></datalist></label>
     <label class="field"><span>Litros</span><input id="clt" type="number" inputmode="decimal" step="0.01" min="0" value="${tv('clt')}"></label>
-    <label class="field"><span>Importe ($)</span><input id="cimp" type="number" inputmode="decimal" step="0.01" min="0" value="${tv('cimp')}"></label>
+    <label class="field"><span>Precio por litro ($)</span><input id="cpl" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Ej.: 2695" value="${tv('cpl')}"></label>
+    <div id="ctot" class="stamp" ${totalComb() ? '' : 'hidden'}>${totalComb()}</div>
     <label class="field"><span>Kilometraje del tablero</span><input id="codo" type="number" inputmode="numeric" min="0" value="${tv('codo')}"></label>
     ${campoFoto('Foto del ticket (obligatoria)')}<button class="big-btn" data-ch="guardarComb" ${A.tmp.foto ? '' : 'disabled'}>Guardar carga</button>`;
   } else if (p === 'uIni' && !tu && !E.uso) {
@@ -304,6 +305,7 @@ function renderChofer() {
   $('#pbody').innerHTML = h;
   if (p === 'tFin') prevKm();
 }
+function totalComb() { const lt = parseFloat(A.tmp.clt), pl = parseFloat(A.tmp.cpl); return lt > 0 && pl >= 100 && pl < 10000 ? `Total: ${nf(lt, 2)} L × $ ${nf(pl, 2)} = $ ${nf(lt * pl, 2)}` : ''; }
 function prevKm() { const el = $('#kmprev'), tu = A.est.turno; if (!el || !tu) return; const k = parseInt($('#odo').value, 10) - tu.odo_ini; el.textContent = k >= 0 ? `Recorriste ${nf(k)} km en este turno.` : ''; }
 function okChofer(msg, det) { A.tmp = { msg, det: det || 'Hora ' + fHora(new Date()) }; A.pant = 'ok'; recargarChofer(); }
 
@@ -385,11 +387,15 @@ const accChofer = {
     okChofer(d.sin ? 'Vale guardado sin foto' : 'Vale guardado con foto', 'Vale N° ' + cu.id + ' · ' + fHora(new Date()));
   }),
   guardarComb: () => ocupado(async () => {
-    const lt = parseFloat($('#clt').value), imp = parseFloat($('#cimp').value), odo = parseInt($('#codo').value, 10);
-    if (!(lt > 0) || !(imp >= 0) || isNaN(imp)) throw new Error('Completá litros e importe.');
+    const lt = parseFloat($('#clt').value), pl = parseFloat($('#cpl').value), odo = parseInt($('#codo').value, 10);
+    if (!(lt > 0)) throw new Error('Completá los litros cargados.');
+    if (!(pl > 0)) throw new Error('Completá el precio por litro.');
+    if (pl < 100) throw new Error('Escribí el precio por litro sin puntos. Por ejemplo: 2695.');
+    if (pl >= 10000) throw new Error('Eso parece el total del ticket. Escribí el precio por litro que marca el surtidor.');
+    if (lt > 400) throw new Error('Revisá los litros: son más de 400.');
     const g = await ubicAhora(), foto = await subirTmpFoto('ticket');
-    await A.db.cargar({ vehiculo_id: A.vid, chofer_id: A.perfil.id, estacion: $('#cest').value.trim(), litros: lt, importe: imp, odometro: odo >= 0 ? odo : null, foto, lat: g && g.lat, lng: g && g.lng });
-    okChofer('Carga de combustible guardada');
+    await A.db.cargar({ vehiculo_id: A.vid, chofer_id: A.perfil.id, estacion: $('#cest').value.trim(), litros: lt, precio_litro: pl, importe: Math.round(lt * pl * 100) / 100, odometro: odo >= 0 ? odo : null, foto, lat: g && g.lat, lng: g && g.lng });
+    okChofer('Carga de combustible guardada', `${nf(lt, 2)} L × $ ${nf(pl, 2)} = $ ${nf(lt * pl, 2)}`);
   }),
 };
 
@@ -414,6 +420,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'odo' && A.pant === 'tFin') prevKm();
+  if ((e.target.id === 'clt' || e.target.id === 'cpl') && A.pant === 'comb') { A.tmp[e.target.id] = e.target.value; const el = $('#ctot'), t = totalComb(); if (el) { el.textContent = t; el.hidden = !t; } }
   if (e.target.id === 'uodo' && A.pant === 'uFin' && A.est.uso) { const k = parseInt(e.target.value, 10) - A.est.uso.odo_ini, el = $('#ukm'); if (el) el.textContent = k >= 0 ? `Recorriste ${nf(k)} km fuera de turno.` : ''; }
 });
 document.addEventListener('change', async e => {

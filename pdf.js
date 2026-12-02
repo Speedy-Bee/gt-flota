@@ -193,7 +193,7 @@ async function pdfGeneral(o) {
     }
     if (sec.dc) {
       y = seccion(doc, y, `Detalle de cargas de combustible (${D.cargas.length})`);
-      y = tabla(doc, y, ['Fecha', 'Patente', 'Estación', 'Litros', 'Importe', 'Odómetro', 'Horario', 'Ticket'], D.cargas.map(c => [fFecha(c.hora) + ' ' + fHora(c.hora), V(c.vehiculo_id).patente, c.estacion, nf(c.litros, 1), money(c.importe), c.odometro ? nf(c.odometro) : '—', enTurno(D, c) ? 'Dentro del turno' : 'FUERA DEL TURNO', c.foto ? 'Sí' : 'No']), { styles: { ...tablaBase.styles, fontSize: 7.5 }, columnStyles: numCols([3, 4, 5]) });
+      y = tabla(doc, y, ['Fecha', 'Patente', 'Estación', 'Litros', 'Precio por litro', 'Total', 'Odómetro', 'Horario', 'Ticket'], D.cargas.map(c => [fFecha(c.hora) + ' ' + fHora(c.hora), V(c.vehiculo_id).patente, c.estacion, nf(c.litros, 2), c.precio_litro != null ? money(c.precio_litro) : '-', money(c.importe), c.odometro ? nf(c.odometro) : '—', enTurno(D, c) ? 'Dentro del turno' : 'FUERA DEL TURNO', c.foto ? 'Sí' : 'No']), { styles: { ...tablaBase.styles, fontSize: 7.5 }, columnStyles: numCols([3, 4, 5, 6]) });
     }
     guardarPDF(doc, `informe-${o.desde}-al-${o.hasta}${o.veh ? '-' + V(o.veh).patente.replace(/\s/g, '') : ''}.pdf`);
   } catch (e) { console.error(e); toast('No se pudo generar el informe: ' + traducirError(e), 6000); }
