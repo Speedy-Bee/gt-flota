@@ -193,7 +193,7 @@ async function iniciarChofer() {
   clearInterval(A.chTimer); A.chTimer = setInterval(() => { if (A.pant === 'home' && $('#pbody')) renderChofer(); }, 30000);
 }
 async function recargarChofer() {
-  try { A.est = await A.db.miEstado(A.vid); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [], novedades: [], usos: [] } }; }
+  try { A.est = await A.db.miEstado(A.vid); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [], novedades: [], usos: [], adicionales: [] } }; }
   renderChofer();
 }
 function campoFoto(label, req, key) {
@@ -212,6 +212,7 @@ function renderChofer() {
     const it = [...E.hoy.vales.map(x => [x.inicio, `${fHora(x.inicio)} ${esc(x.descripcion)}`, x.fin ? (x.foto ? '<span class="tag ok">Con foto</span>' : '<span class="tag w">Sin foto</span>') : '<span class="tag p">En curso</span>']),
       ...E.hoy.marcas.map(x => [x.hora, `${fHora(x.hora)} ${esc(x.tipo)}`, '<span class="tag ok">Registrado</span>']),
       ...E.hoy.cargas.map(x => [x.hora, `${fHora(x.hora)} Combustible ${nf(x.litros, 1)} L`, x.foto ? '<span class="tag ok">Con ticket</span>' : '<span class="tag w">Sin ticket</span>']),
+      ...(E.hoy.adicionales || []).map(x => [x.inicio, `${fHora(x.inicio)} Viaje adicional N° ${x.numero}: ${esc(x.cliente)}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
       ...(E.hoy.usos || []).map(x => [x.inicio, `${fHora(x.inicio)} Fuera de turno: ${esc(usoMotivo(x.motivo))}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
       ...(E.hoy.novedades || []).map(x => [x.hora, `${fHora(x.hora)} ${esc(novTipo(x.tipo))}`, x.revisada ? '<span class="tag ok">Vista por administración</span>' : x.emergencia ? '<span class="tag w">Emergencia enviada</span>' : '<span class="tag b">Enviada</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
     h = `<p style="margin:0 0 6px">Hola, <strong>${esc((v.chofer_nombre || A.perfil.nombre || '').split(' ')[0] || 'chofer')}</strong></p>
@@ -225,9 +226,13 @@ function renderChofer() {
     } else {
       const nv = E.hoy.vales.filter(x => x.turno_id === tu.id).length;
       h += `<div class="vcard on"><div class="small muted">Turno abierto ${diaKey(tu.inicio) !== diaKey(new Date()) ? 'el ' + fFecha(tu.inicio) + ' ' : ''}desde las ${fHora(tu.inicio)}</div><div>Odómetro al iniciar ${ODO(tu.odo_ini)}</div>${auto ? `<div class="small">${nv} viaje${nv === 1 ? '' : 's'} cargado${nv === 1 ? '' : 's'} hoy</div>` : ''}<div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div></div>`;
-      if (auto) h += cu ? `<div class="vcard on live"><div class="small muted">Viaje en curso desde las ${fHora(cu.inicio)}</div><strong style="font-size:19px">${esc(cu.descripcion)}</strong><div class="small">${cu.pasajeros.length} pasajero${cu.pasajeros.length === 1 ? '' : 's'} · ${nf(cu.km)} km</div><button class="big-btn" data-ch="fin">Finalizar viaje</button></div>` : `<button class="big-btn" data-ch="nuevo">Iniciar viaje</button>`;
-      else h += `<button class="big-btn" data-ch="marca">Marcar servicio</button>`;
-      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu ? 'disabled' : ''}>Cerrar turno</button>${cu ? '<p class="small muted">Para cerrar el turno, primero finalizá el viaje en curso.</p>' : ''}<button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>`;
+      const ad = E.adicional;
+      if (ad) h += `<div class="vcard on live adic"><div class="small muted">Viaje adicional N° ${ad.numero} desde las ${fHora(ad.inicio)}</div><strong style="font-size:19px">${esc(ad.cliente)}</strong><div class="small">${esc(ad.origen)} → ${esc(ad.destino)}</div><div class="small">${ad.pasajeros.length} pasajero${ad.pasajeros.length === 1 ? '' : 's'} · odómetro al salir ${nf(ad.odo_ini)}</div><button class="big-btn" data-ch="aFin">Finalizar viaje adicional</button></div>`;
+      // Con un viaje adicional en curso no se inicia un vale ni se marca un servicio
+      if (!ad && auto) h += cu ? `<div class="vcard on live"><div class="small muted">Viaje en curso desde las ${fHora(cu.inicio)}</div><strong style="font-size:19px">${esc(cu.descripcion)}</strong><div class="small">${cu.pasajeros.length} pasajero${cu.pasajeros.length === 1 ? '' : 's'} · ${nf(cu.km)} km</div><button class="big-btn" data-ch="fin">Finalizar viaje</button></div>` : `<button class="big-btn" data-ch="nuevo">Iniciar viaje</button>`;
+      else if (!ad) h += `<button class="big-btn" data-ch="marca">Marcar servicio</button>`;
+      if (!ad) h += `<button class="big-btn alt adic" data-ch="aIni" ${cu ? 'disabled' : ''}>Viaje adicional</button><p class="small muted" style="margin-top:-4px">${cu ? 'Para empezar un viaje adicional, primero finalizá el viaje en curso.' : 'Viaje para otro cliente (no Arauco): empresa, escuela, hotel o particular.'}</p>`;
+      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu || ad ? 'disabled' : ''}>Cerrar turno</button>${cu || ad ? `<p class="small muted">Para cerrar el turno, primero finalizá el ${ad ? 'viaje adicional' : 'viaje'} en curso.</p>` : ''}<button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>`;
     }
     h += `<h3 style="margin-top:18px">Hoy</h3>${it.map(i => `<div class="opt"><span>${i[1]}</span>${i[2]}</div>`).join('') || '<p class="muted small">Todavía no registraste nada hoy.</p>'}
       <p class="small muted" style="margin-top:24px">${esc(v.chofer_nombre)} · GT Flota ${VERSION}${A.db.demo ? ' · modo demo' : ''}</p>`;
@@ -274,6 +279,21 @@ function renderChofer() {
     <div id="ctot" class="stamp" ${totalComb() ? '' : 'hidden'}>${totalComb()}</div>
     <label class="field"><span>Kilometraje del tablero</span><input id="codo" type="number" inputmode="numeric" min="0" value="${tv('codo')}"></label>
     ${campoFoto('Foto del ticket (obligatoria)')}<button class="big-btn" data-ch="guardarComb" ${A.tmp.foto ? '' : 'disabled'}>Guardar carga</button>`;
+  } else if (p === 'aIni' && tu && !E.adicional && !cu) {
+    const ult = Math.max(tu.odo_ini, ...(E.hoy.adicionales || []).filter(x => x.turno_id === tu.id && x.odo_fin != null).map(x => x.odo_fin));
+    h = `${back}<h3>Viaje adicional</h3><p class="small muted" style="margin-top:-4px">Viaje para otro cliente, fuera de Arauco. Los km salen del odómetro al salir y al llegar.</p>
+    <label class="field"><span>Cliente (empresa, escuela, hotel o particular)</span><input id="acli" maxlength="120" list="aclis" value="${tv('acli')}" placeholder="Ej.: Escuela Técnica N° 3"><datalist id="aclis">${(A.clientesAd || []).map(c => `<option>${esc(c)}</option>`).join('')}</datalist></label>
+    <div class="form-grid"><label class="field"><span>Origen</span><input id="aori" maxlength="200" value="${tv('aori')}"></label><label class="field"><span>Destino</span><input id="ades" maxlength="200" value="${tv('ades')}"></label></div>
+    <label class="field"><span>Pasajeros (uno por línea, opcional)</span><textarea id="apas" rows="3" placeholder="Nombre y apellido">${tv('apas')}</textarea></label>
+    <label class="field"><span>Kilometraje del tablero al salir</span><input class="odoin" id="aodo" type="number" inputmode="numeric" placeholder="${ult}" value="${tv('aodo')}"></label>
+    <button class="big-btn" data-ch="iniciarAdicional">Iniciar viaje adicional</button><p class="small muted">Se guarda la hora y la ubicación.</p>`;
+  } else if (p === 'aFin' && E.adicional) {
+    const ad = E.adicional;
+    h = `${back}<h3>Finalizar viaje adicional</h3><div class="vcard"><strong>${esc(ad.cliente)}</strong><div class="small">${esc(ad.origen)} → ${esc(ad.destino)}</div><div class="small muted">N° ${ad.numero} · salió ${fHora(ad.inicio)} · odómetro ${nf(ad.odo_ini)}</div></div>
+    <label class="field"><span>Kilometraje del tablero al llegar</span><input class="odoin" id="aodo" type="number" inputmode="numeric" value="${tv('aodo')}"></label><div id="akm" class="small muted"></div>
+    <label class="field"><span>Observaciones (opcional)</span><textarea id="aobs" rows="2" maxlength="1000">${tv('aobs')}</textarea></label>
+    ${campoFoto('Foto del comprobante o remito firmado (opcional)', 0, 'fad')}
+    <button class="big-btn" data-ch="finalizarAdicional">Finalizar viaje adicional</button>`;
   } else if (p === 'uIni' && !tu && !E.uso) {
     const u = ultimoReg(E);
     h = `${back}<h3>Uso fuera de turno</h3><p class="small muted" style="margin-top:-4px">Registrá cuando usás el vehículo sin turno abierto. Así esos km quedan justificados.</p>
@@ -322,6 +342,26 @@ const accChofer = {
   },
   nov: () => irA('nov'),
   uIni: () => irA('uIni'), uFin: () => irA('uFin'),
+  aIni: async () => { irA('aIni'); try { A.clientesAd = await A.db.clientesAdicionales(); if (A.pant === 'aIni') { guardarCampos(); renderChofer(); } } catch (e) { console.warn(e); } },
+  aFin: () => irA('aFin'),
+  iniciarAdicional: () => ocupado(async () => {
+    guardarCampos(); const tu = A.est.turno, cli = (A.tmp.acli || '').trim(), ori = (A.tmp.aori || '').trim(), des = (A.tmp.ades || '').trim(), o = parseInt(A.tmp.aodo, 10);
+    if (!cli) { $('#acli') && $('#acli').focus(); throw new Error('Escribí para qué cliente es el viaje.'); }
+    if (!ori || !des) throw new Error('Completá el origen y el destino.');
+    if (!(o >= 0)) { $('#aodo') && $('#aodo').focus(); throw new Error('Ingresá el kilometraje del tablero.'); }
+    if (o < tu.odo_ini) throw new Error(`El kilometraje no puede ser menor al del inicio del turno (${nf(tu.odo_ini)}).`);
+    const pas = (A.tmp.apas || '').split('\n').map(x => x.trim()).filter(Boolean), g = await ubicAhora();
+    const x = await A.db.iniciarAdicional({ vehiculo_id: A.vid, chofer_id: A.perfil.id, cliente: cli, origen: ori, destino: des, pasajeros: pas, odo_ini: o, lat_ini: g && g.lat, lng_ini: g && g.lng });
+    A.tmp = {}; A.pant = 'home'; await recargarChofer(); toast(`Viaje adicional N° ${x.numero} iniciado a las ${fHora(new Date())}.`);
+  }, 'Iniciando viaje…'),
+  finalizarAdicional: () => ocupado(async () => {
+    guardarCampos(); const ad = A.est.adicional, o = parseInt(A.tmp.aodo, 10);
+    if (!(o >= ad.odo_ini)) throw new Error(`El kilometraje tiene que ser igual o mayor a ${nf(ad.odo_ini)}.`);
+    if (o - ad.odo_ini > 1000 && A.tmp.okAdKm !== o) { A.tmp.okAdKm = o; throw new Error(`Son ${nf(o - ad.odo_ini)} km. Revisá el número; si está bien, tocá "Finalizar" otra vez.`); }
+    const g = await ubicAhora(), foto = await subirTmpFoto('adicional', 'fad');
+    await A.db.finalizarAdicional(ad.id, { fin: new Date().toISOString(), odo_fin: o, observaciones: (A.tmp.aobs || '').trim(), fotos: foto ? [foto] : [], lat_fin: g && g.lat, lng_fin: g && g.lng });
+    okChofer('Viaje adicional finalizado', `N° ${ad.numero} · ${ad.cliente} · ${nf(o - ad.odo_ini)} km`);
+  }),
   iniciarUso: () => ocupado(async () => {
     guardarCampos(); const o = parseInt(A.tmp.uodo, 10), u = ultimoReg(A.est), det = (A.tmp.udet || '').trim();
     if (!A.tmp.um) throw new Error('Elegí para qué usás el vehículo.');
@@ -369,6 +409,8 @@ const accChofer = {
   cerrarTurno: () => ocupado(async () => {
     const tu = A.est.turno, o = parseInt($('#odo').value, 10);
     if (!(o >= tu.odo_ini)) throw new Error(`El kilometraje tiene que ser igual o mayor a ${nf(tu.odo_ini)}.`);
+    const maxAd = Math.max(-1, ...(A.est.hoy.adicionales || []).filter(x => x.turno_id === tu.id && x.odo_fin != null).map(x => x.odo_fin));
+    if (maxAd >= 0 && o < maxAd) throw new Error(`El kilometraje no puede ser menor al del último viaje adicional (${nf(maxAd)}).`);
     if (o - tu.odo_ini > 1500) throw new Error('Revisá el kilometraje: son más de 1.500 km en un turno.');
     const g = await ubicAhora(), foto = await subirTmpFoto('tablero-cierre');
     await A.db.cerrarTurno(tu.id, { fin: new Date().toISOString(), odo_fin: o, foto_fin: foto, lat_fin: g && g.lat, lng_fin: g && g.lng });
@@ -421,6 +463,7 @@ document.addEventListener('click', e => {
 document.addEventListener('input', e => {
   if (e.target.id === 'odo' && A.pant === 'tFin') prevKm();
   if ((e.target.id === 'clt' || e.target.id === 'cpl') && A.pant === 'comb') { A.tmp[e.target.id] = e.target.value; const el = $('#ctot'), t = totalComb(); if (el) { el.textContent = t; el.hidden = !t; } }
+  if (e.target.id === 'aodo' && A.pant === 'aFin' && A.est.adicional) { const k = parseInt(e.target.value, 10) - A.est.adicional.odo_ini, el = $('#akm'); if (el) el.textContent = k >= 0 ? `Recorriste ${nf(k)} km en este viaje.` : ''; }
   if (e.target.id === 'uodo' && A.pant === 'uFin' && A.est.uso) { const k = parseInt(e.target.value, 10) - A.est.uso.odo_ini, el = $('#ukm'); if (el) el.textContent = k >= 0 ? `Recorriste ${nf(k)} km fuera de turno.` : ''; }
 });
 document.addEventListener('change', async e => {
