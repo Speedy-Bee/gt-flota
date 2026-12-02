@@ -222,7 +222,7 @@ function demoSeed() {
         odo[v.id] = odoIni + real; acc[v.id] += real + gap;
         if (acc[v.id] >= ri(330, 420)) {
           let lt = acc[v.id] / v.consumo_ref * (1 + (r() - .5) * .08); if (v.id === 'veh-6') lt *= 1.27;
-          cargas.push({ id: 'car-' + uid(), vehiculo_id: v.id, chofer_id: 'u-' + v.id, hora: at(dia, ri(hIni + 60, hFin - 30)).toISOString(), estacion: pick(est), litros: +lt.toFixed(1), precio_litro: 2690, importe: Math.round(lt * 2690 * 100) / 100, odometro: odoIni + Math.round(real / 2), foto: r() < .96 ? 'demo:ticket' : null });
+          cargas.push({ id: 'car-' + uid(), vehiculo_id: v.id, chofer_id: 'u-' + v.id, hora: at(dia, ri(hIni + 60, hFin - 30)).toISOString(), estacion: pick(est), litros: +lt.toFixed(1), precio_litro: 2690, importe: Math.round(+lt.toFixed(1) * 2690 * 100) / 100, odometro: odoIni + Math.round(real / 2), foto: r() < .96 ? 'demo:ticket' : null });
           acc[v.id] = 0;
         }
       } else if (!sat) {

@@ -160,13 +160,18 @@ async function pdfGeneral(o) {
     }
     if (sec.comb) {
       y = seccion(doc, y, 'Combustible y consumo');
-      y = tabla(doc, y, ['Patente', 'Combustible', 'Cargas', 'Litros', 'Importe', 'Km/L real', 'Km/L referencia', 'Desvío'],
-        st.filter(x => x.lt).map(x => [x.v.patente, x.v.combustible, D.cargas.filter(c => c.vehiculo_id === x.v.id).length, nf(x.lt, 1), money(x.imp), x.kml ? nf(x.kml, 1) : '—', nf(x.v.consumo_ref, 1), x.kml ? (x.desv > 0 ? '+' : '') + x.desv + ' %' : '—']),
-        { columnStyles: numCols([2, 3, 4, 5, 6, 7]) });
-      const lit = { nafta: 0, gasoil: 0 }; st.forEach(x => lit[x.v.combustible] += x.lt);
-      y = seccion(doc, y, 'Huella de carbono');
-      y = tabla(doc, y, ['Combustible', 'Litros', 'Factor (kg CO2/L)', 'Toneladas CO2'], [['Nafta', nf(lit.nafta, 1), nf(FACT.nafta, 2), nf(lit.nafta * FACT.nafta / 1000, 3)], ['Gasoil', nf(lit.gasoil, 1), nf(FACT.gasoil, 2), nf(lit.gasoil * FACT.gasoil / 1000, 3)], ['Total', nf(lit.nafta + lit.gasoil, 1), '', nf((lit.nafta * FACT.nafta + lit.gasoil * FACT.gasoil) / 1000, 3)]],
-        { columnStyles: numCols([1, 2, 3]), didParseCell: c => { if (c.row.index === 2 && c.section === 'body') c.cell.styles.fontStyle = 'bold'; } });
+      y = tabla(doc, y, ['Patente', 'Combustible', 'Cargas', 'Litros', 'Total $', 'Promedio $/L', 'Km/L real', 'Km/L referencia', 'Desvío'],
+        st.filter(x => x.lt).map(x => [x.v.patente, x.v.combustible, D.cargas.filter(c => c.vehiculo_id === x.v.id).length, nf(x.lt, 1), money(x.imp), x.lt ? money(x.imp / x.lt) : '—', x.kml ? nf(x.kml, 1) : '—', nf(x.v.consumo_ref, 1), x.kml ? (x.desv > 0 ? '+' : '') + x.desv + ' %' : '—']),
+        { columnStyles: numCols([2, 3, 4, 5, 6, 7, 8]) });
+      const lit = { nafta: 0, gasoil: 0 }, pes = { nafta: 0, gasoil: 0 }; st.forEach(x => { lit[x.v.combustible] += x.lt; pes[x.v.combustible] += x.imp; });
+      y = seccion(doc, y, 'Litros por tipo de combustible');
+      y = tabla(doc, y, ['Combustible', 'Litros', 'Total $'], [['Nafta', nf(lit.nafta, 1), money(pes.nafta)], ['Gasoil', nf(lit.gasoil, 1), money(pes.gasoil)], ['Total', nf(lit.nafta + lit.gasoil, 1), money(pes.nafta + pes.gasoil)]],
+        { columnStyles: numCols([1, 2]), didParseCell: c => { if (c.row.index === 2 && c.section === 'body') c.cell.styles.fontStyle = 'bold'; } });
+      const cc = D.cargas.slice().sort((a, b) => CH(a).localeCompare(CH(b)) || a.hora.localeCompare(b.hora));
+      if (cc.length) {
+        y = seccion(doc, y, 'Precio por litro de cada carga, por chofer');
+        y = tabla(doc, y, ['Chofer', 'Fecha', 'Patente', 'Estación', 'Litros', 'Precio por litro', 'Total $'], cc.map(c => [CH(c), fFecha(c.hora) + ' ' + fHora(c.hora), V(c.vehiculo_id).patente, c.estacion || '-', nf(c.litros, 2), money(c.precio_litro != null ? c.precio_litro : c.litros ? c.importe / c.litros : 0), money(c.importe)]), { columnStyles: { 0: { fontStyle: 'bold' }, ...numCols([4, 5, 6]) } });
+      }
     }
     if (sec.liq) {
       const { T, rows } = liq(D, h, A.base || 'vales');

@@ -1,7 +1,6 @@
 'use strict';
 /* GT Flota 1.0.0 · panel de administración */
 
-const FACT = { nafta: 2.30, gasoil: 2.68 };
 const ESC = ['0 – 3.000 km', '3.001 – 3.500 km', '3.501 – 4.000 km', '4.001 – 4.500 km', '4.501 – 5.000 km'], TOPE = [3000, 3500, 4000, 4500, 5000];
 const TABS = [['control', 'Control'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['fuera', 'Fuera de turno'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfgs', 'Servicios (config.)']];
 const GRUPOS = { op: ['control', 'mapa', 'turnos', 'fuera', 'checks', 'vales', 'comb', 'nov'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfgs'] };
@@ -383,7 +382,7 @@ function pInf() {
     <div class="form-grid"><label class="field"><span>Desde</span><input type="date" id="idesde" value="${diaKey(d)}"></label><label class="field"><span>Hasta</span><input type="date" id="ihasta" value="${diaKey(h)}"></label>
     <label class="field full"><span>Vehículo</span>${selVeh('iveh', '')}</label></div>
     <p class="small muted" style="margin:4px 0">Secciones</p>
-    ${[['res', 'Resumen y alertas', 1], ['chk', 'Checks pre-uso (puntos que no cumplen y service)', 1], ['nov', 'Novedades y emergencias', 1], ['fuera', 'Fuera de turno (km detectados y usos declarados)', 1], ['km', 'Km por vehículo (odómetro, vales, fuera de turno)', 1], ['vch', 'Vales y horas por chofer', 1], ['comb', 'Combustible, consumo y huella de carbono', 1], ['liq', 'Liquidación Arauco', 1], ['serv', 'Servicios fijos', 1], ['dv', 'Detalle de todos los vales', 0], ['dt', 'Detalle de todos los turnos', 0], ['dc', 'Detalle de cargas de combustible', 0]].map(([k, l, on]) => `<label class="chk"><input type="checkbox" data-sec="${k}" ${on ? 'checked' : ''}> ${l}</label>`).join('')}
+    ${[['res', 'Resumen y alertas', 1], ['chk', 'Checks pre-uso (puntos que no cumplen y service)', 1], ['nov', 'Novedades y emergencias', 1], ['fuera', 'Fuera de turno (km detectados y usos declarados)', 1], ['km', 'Km por vehículo (odómetro, vales, fuera de turno)', 1], ['vch', 'Vales y horas por chofer', 1], ['comb', 'Combustible, consumo y precio por litro de cada carga', 1], ['liq', 'Liquidación Arauco', 1], ['serv', 'Servicios fijos', 1], ['dv', 'Detalle de todos los vales', 0], ['dt', 'Detalle de todos los turnos', 0], ['dc', 'Detalle de cargas de combustible', 0]].map(([k, l, on]) => `<label class="chk"><input type="checkbox" data-sec="${k}" ${on ? 'checked' : ''}> ${l}</label>`).join('')}
     <button class="btn p" style="margin-top:12px" data-a="pdfGeneral">Generar PDF</button></div>
   <div><div class="box"><h3>Informe de un viaje</h3><p class="small muted">También podés generarlo desde la lista de Vales, con el botón PDF de cada fila.</p>
     <label class="field"><span>Número de vale</span><input id="ivale" inputmode="numeric" placeholder="Ej.: 1052"></label><button class="btn p" data-a="pdfValeN">Generar PDF del viaje</button></div>
