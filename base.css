@@ -203,3 +203,7 @@ a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration
 .big-btn.alt.adic{border-color:#0b7285;color:light-dark(#0b6273,#7fd4e4)}
 .vcard.adic{border-color:#0b7285}
 .tag.ad{background:#0b7285}
+/* 1.1.1 · varios servicios fijos por vehículo */
+.vcard.srv strong{font-size:17px}
+.srv-btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.srv-btns .btn{min-height:50px;font-size:16px}

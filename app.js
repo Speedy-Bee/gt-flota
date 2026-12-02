@@ -210,7 +210,7 @@ function renderChofer() {
   let h = '';
   if (p === 'home') {
     const it = [...E.hoy.vales.map(x => [x.inicio, `${fHora(x.inicio)} ${esc(x.descripcion)}`, x.fin ? (x.foto ? '<span class="tag ok">Con foto</span>' : '<span class="tag w">Sin foto</span>') : '<span class="tag p">En curso</span>']),
-      ...E.hoy.marcas.map(x => [x.hora, `${fHora(x.hora)} ${esc(x.tipo)}`, '<span class="tag ok">Registrado</span>']),
+      ...E.hoy.marcas.map(x => [x.hora, `${fHora(x.hora)} ${esc(x.tipo)}${SV(x.servicio_id) ? ' · ' + esc(SV(x.servicio_id).empresa) : ''}`, '<span class="tag ok">Registrado</span>']),
       ...E.hoy.cargas.map(x => [x.hora, `${fHora(x.hora)} Combustible ${nf(x.litros, 1)} L`, x.foto ? '<span class="tag ok">Con ticket</span>' : '<span class="tag w">Sin ticket</span>']),
       ...(E.hoy.adicionales || []).map(x => [x.inicio, `${fHora(x.inicio)} Viaje adicional N° ${x.numero}: ${esc(x.cliente)}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
       ...(E.hoy.usos || []).map(x => [x.inicio, `${fHora(x.inicio)} Fuera de turno: ${esc(usoMotivo(x.motivo))}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
@@ -269,8 +269,9 @@ function renderChofer() {
     h = `${back}<h3>Finalizar viaje</h3><div class="vcard"><strong>${esc(cu.descripcion)}</strong><div class="small muted">Inició ${fHora(cu.inicio)} · ${nf(cu.km)} km</div><div class="small">${cu.pasajeros.map(esc).join(', ') || 'Sin pasajeros cargados'}</div></div>
     ${campoFoto('Foto del vale firmado')}<button class="big-btn" data-ch="finalizarVale" ${A.tmp.foto ? '' : 'disabled'}>Guardar vale</button><button class="link" data-ch="finalizarVale" data-sin="1">Guardar sin foto (queda pendiente)</button>`;
   } else if (p === 'marca' && tu) {
-    const s = A.cat.servicios.find(s => s.vehiculo_id === A.vid && s.activo);
-    h = `${back}<h3>Marcar servicio</h3>${s ? `<p class="small muted">Servicio fijo · ${esc(s.empresa)} · ${nf(s.km_por_servicio)} km por servicio</p>${['Ingreso', 'Salida', 'Extra'].map(x => `<button class="opt" data-marca="${x}"><span><strong>${x}</strong></span><span class="muted">Registrar</span></button>`).join('')}` : '<p>Este vehículo no tiene un servicio fijo asignado. Avisale a administración.</p>'}`;
+    const ss = misServicios(), hoyM = E.hoy.marcas || [];
+    h = `${back}<h3>Marcar servicio</h3>${ss.length ? `<p class="small muted" style="margin-top:-4px">Elegí el servicio que estás haciendo y marcá el ingreso, la salida o una salida extra.</p>
+    ${ss.map(sv => { const mm = hoyM.filter(m => m.servicio_id === sv.id); return `<div class="vcard srv"><strong>${esc(sv.empresa)}</strong>${mm.length ? `<div class="small" style="margin-top:4px">Hoy: ${mm.map(m => `${esc(m.tipo)} ${fHora(m.hora)}`).join(' · ')}</div>` : ''}<div class="srv-btns">${['Ingreso', 'Salida', 'Extra'].map(x => `<button class="btn" data-marca="${x}" data-srv="${sv.id}">${x}</button>`).join('')}</div></div>`; }).join('')}` : '<p>Este vehículo no tiene un servicio fijo asignado. Avisale a administración.</p>'}`;
   } else if (p === 'comb') {
     h = `${back}<h3>Carga de combustible</h3><div class="vcard small">Vehículo ${PLATE(v.patente)} · ${v.combustible}</div>
     <label class="field"><span>Estación</span><input id="cest" value="${tv('cest')}" list="estaciones" placeholder="Ej.: YPF Ruta 12"><datalist id="estaciones"><option>YPF</option><option>Axion</option><option>Shell</option></datalist></label>
@@ -326,6 +327,9 @@ function renderChofer() {
   if (p === 'tFin') prevKm();
 }
 function totalComb() { const lt = parseFloat(A.tmp.clt), pl = parseFloat(A.tmp.cpl); return lt > 0 && pl >= 100 && pl < 10000 ? `Total: ${nf(lt, 2)} L × $ ${nf(pl, 2)} = $ ${nf(lt * pl, 2)}` : ''; }
+// Servicios fijos del vehículo, ordenados por el horario que figura en el nombre (ej. "05 hs", "7.30 hs")
+const horaSrv = n => { const m = String(n).match(/(\d{1,2})(?:[.:](\d{2}))?\s*hs/i); return m ? +m[1] * 60 + (+m[2] || 0) : 9999; };
+function misServicios() { return A.cat.servicios.filter(s => s.vehiculo_id === A.vid && s.activo).sort((a, b) => horaSrv(a.empresa) - horaSrv(b.empresa) || a.empresa.localeCompare(b.empresa)); }
 function prevKm() { const el = $('#kmprev'), tu = A.est.turno; if (!el || !tu) return; const k = parseInt($('#odo').value, 10) - tu.odo_ini; el.textContent = k >= 0 ? `Recorriste ${nf(k)} km en este turno.` : ''; }
 function okChofer(msg, det) { A.tmp = { msg, det: det || 'Hora ' + fHora(new Date()) }; A.pant = 'ok'; recargarChofer(); }
 
@@ -454,8 +458,10 @@ document.addEventListener('click', e => {
   e.preventDefault();
   if (b.dataset.rec) { guardarCampos(); A.tmp.rec = b.dataset.rec; renderChofer(); return; }
   if (b.dataset.marca) {
-    const s = A.cat.servicios.find(s => s.vehiculo_id === A.vid && s.activo);
-    ocupado(async () => { const g = await ubicAhora(); await A.db.marcar({ servicio_id: s.id, vehiculo_id: A.vid, chofer_id: A.perfil.id, tipo: b.dataset.marca, km: s.km_por_servicio, lat: g && g.lat, lng: g && g.lng }); okChofer(b.dataset.marca + ' registrado'); });
+    const s = A.cat.servicios.find(x => x.id === b.dataset.srv) || misServicios()[0]; if (!s) return;
+    const tipo = b.dataset.marca, prev = (A.est.hoy.marcas || []).filter(m => m.servicio_id === s.id && m.tipo === tipo).pop(), clave = s.id + tipo;
+    if (prev && tipo !== 'Extra' && A.tmp.okMarca !== clave) { A.tmp.okMarca = clave; toast(`Ya marcaste ${tipo.toLowerCase()} de "${s.empresa}" a las ${fHora(prev.hora)}. Si es otro, tocá ${tipo} de nuevo.`, 6000); return; }
+    ocupado(async () => { const g = await ubicAhora(); await A.db.marcar({ servicio_id: s.id, vehiculo_id: A.vid, chofer_id: A.perfil.id, tipo, km: s.km_por_servicio, lat: g && g.lat, lng: g && g.lng }); okChofer(tipo + ' registrado', s.empresa + ' · ' + fHora(new Date())); });
     return;
   }
   const f = accChofer[b.dataset.ch]; if (f) f({ ...b.dataset });
