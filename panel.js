@@ -3,8 +3,8 @@
 
 const FACT = { nafta: 2.30, gasoil: 2.68 };
 const ESC = ['0 – 3.000 km', '3.001 – 3.500 km', '3.501 – 4.000 km', '4.001 – 4.500 km', '4.501 – 5.000 km'], TOPE = [3000, 3500, 4000, 4500, 5000];
-const TABS = [['control', 'Control'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfgs', 'Servicios (config.)']];
-const GRUPOS = { op: ['control', 'mapa', 'turnos', 'checks', 'vales', 'comb', 'nov'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfgs'] };
+const TABS = [['control', 'Control'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['fuera', 'Fuera de turno'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfgs', 'Servicios (config.)']];
+const GRUPOS = { op: ['control', 'mapa', 'turnos', 'fuera', 'checks', 'vales', 'comb', 'nov'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfgs'] };
 const mesActual = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
 const rangoMes = m => { const [y, mm] = m.split('-').map(Number); return [new Date(y, mm - 1, 1), new Date(y, mm, 1)]; };
 const nombreMes = m => { const [y, mm] = m.split('-').map(Number); return new Date(y, mm - 1, 1).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }); };
@@ -18,6 +18,12 @@ const finde = d => { const w = new Date(d).getDay(); return w === 0 || w === 6; 
 
 /* ---------- cálculos sobre un conjunto de datos D ---------- */
 function prep(D) {
+  D.usos = D.usos || []; D.gdec = {}; D.uxt = {};
+  D.turnos.filter(t => t.gap > 0).forEach(t => {
+    const a = t.odo_ini - t.gap, b = t.odo_ini, us = [];
+    let km = 0; D.usos.forEach(u => { if (u.vehiculo_id !== t.vehiculo_id || u.odo_fin == null || u.inicio > t.inicio) return; const k = Math.min(u.odo_fin, b) - Math.max(u.odo_ini, a); if (k > 0 || (k === 0 && u.odo_fin === u.odo_ini && u.odo_ini >= a && u.odo_ini <= b)) { km += Math.max(0, k); us.push(u); D.uxt[u.id] = t.id; } });
+    D.gdec[t.id] = { km: Math.min(km, t.gap), sin: Math.max(0, t.gap - km), usos: us };
+  });
   D.novedades = D.novedades || []; D.nxt = {}; D.novedades.forEach(n => { if (n.turno_id) (D.nxt[n.turno_id] = D.nxt[n.turno_id] || []).push(n); });
   D.checks = D.checks || []; D.cxt = {}; D.checks.forEach(c => { if (c.turno_id) D.cxt[c.turno_id] = c; });
   D.vxt = {}; D.vales.forEach(v => { if (v.turno_id) (D.vxt[v.turno_id] = D.vxt[v.turno_id] || []).push(v); });
@@ -26,12 +32,15 @@ function prep(D) {
 }
 function difTurno(D, t) { const kv = (D.vxt[t.id] || []).reduce((a, v) => a + Number(v.km), 0), kr = t.fin ? t.odo_fin - t.odo_ini : 0; return { kv, kr, d: kr - kv, p: kv ? Math.round((kr / kv - 1) * 100) : 0 }; }
 const turnoAlerta = (D, t) => { if (!t.fin) return false; const x = difTurno(D, t); return x.p > umbral() && x.d > 20; };
-function enTurno(D, c) { const ts = D.txv[c.vehiculo_id]; if (!ts || !ts.length) return true; const h = new Date(c.hora); return ts.some(t => h >= new Date(t.inicio) && h <= (t.fin ? new Date(t.fin) : new Date())); }
+function enUso(D, c) { const h = new Date(c.hora); return (D.usos || []).some(u => u.vehiculo_id === c.vehiculo_id && h >= new Date(u.inicio) && h <= (u.fin ? new Date(u.fin) : new Date())); }
+function enTurno(D, c) { const ts = D.txv[c.vehiculo_id]; if (!ts || !ts.length) return true; const h = new Date(c.hora); return ts.some(t => h >= new Date(t.inicio) && h <= (t.fin ? new Date(t.fin) : new Date())) || enUso(D, c); }
 function stats(D) {
-  const m = {}; A.cat.vehiculos.forEach(v => m[v.id] = { v, vales: 0, kmV: 0, kmO: 0, gap: 0, gaps: 0, lt: 0, imp: 0, kmd: 0, ltd: 0, turnos: 0, horas: 0, sinFoto: 0 });
-  const g = id => m[id] || (m[id] = { v: V(id), vales: 0, kmV: 0, kmO: 0, gap: 0, gaps: 0, lt: 0, imp: 0, kmd: 0, ltd: 0, turnos: 0, horas: 0, sinFoto: 0 });
+  const m = {}; A.cat.vehiculos.forEach(v => m[v.id] = { v, gapDec: 0, gapSin: 0, usos: 0, kmUsos: 0, cfuera: 0, vales: 0, kmV: 0, kmO: 0, gap: 0, gaps: 0, lt: 0, imp: 0, kmd: 0, ltd: 0, turnos: 0, horas: 0, sinFoto: 0 });
+  const g = id => m[id] || (m[id] = { v: V(id), gapDec: 0, gapSin: 0, usos: 0, kmUsos: 0, cfuera: 0, vales: 0, kmV: 0, kmO: 0, gap: 0, gaps: 0, lt: 0, imp: 0, kmd: 0, ltd: 0, turnos: 0, horas: 0, sinFoto: 0 });
   D.vales.forEach(x => { const o = g(x.vehiculo_id); o.vales++; if (x.fin && !x.foto) o.sinFoto++; });
-  D.turnos.forEach(t => { const o = g(t.vehiculo_id); if (t.fin) { o.kmO += t.odo_fin - t.odo_ini; o.kmV += difTurno(D, t).kv; o.turnos++; o.horas += horasT(t); } if (t.gap > 0) { o.gap += t.gap; o.gaps++; } });
+  D.turnos.forEach(t => { const o = g(t.vehiculo_id); if (t.fin) { o.kmO += t.odo_fin - t.odo_ini; o.kmV += difTurno(D, t).kv; o.turnos++; o.horas += horasT(t); } if (t.gap > 0) { o.gap += t.gap; o.gaps++; const g = D.gdec[t.id]; if (g) { o.gapDec += g.km; o.gapSin += g.sin; } } });
+  D.usos.forEach(u => { const o = g(u.vehiculo_id); o.usos++; if (u.odo_fin != null) o.kmUsos += u.odo_fin - u.odo_ini; });
+  D.cargas.forEach(c => { if (!enTurno(D, c)) g(c.vehiculo_id).cfuera++; });
   D.marcas.forEach(x => { const o = g(x.vehiculo_id); if (!(D.txv[x.vehiculo_id] || []).length) { o.kmV += Number(x.km); o.kmO += Number(x.km); } });
   const cx = {}; D.cargas.forEach(c => { const o = g(c.vehiculo_id); o.lt += Number(c.litros); o.imp += Number(c.importe); (cx[c.vehiculo_id] = cx[c.vehiculo_id] || []).push(c); });
   Object.entries(cx).forEach(([vid, cs]) => { const l = cs.filter(c => c.odometro).sort((a, b) => a.odometro - b.odometro); for (let i = 1; i < l.length; i++) { const d = l[i].odometro - l[i - 1].odometro; if (d > 0 && d < 3000) { m[vid].kmd += d; m[vid].ltd += Number(l[i].litros); } } });
@@ -40,7 +49,8 @@ function stats(D) {
 }
 function alertas(D) {
   const a = [], st = stats(D);
-  D.turnos.filter(t => t.gap > 0).forEach(t => a.push({ k: 'gap:' + t.id, t: 'gap', tit: `${t.gap} km fuera de turno`, txt: `El turno del ${fFecha(t.inicio)} empezó con el odómetro en ${nf(t.odo_ini)}, ${t.gap} km más que en el cierre anterior.`, vid: t.vehiculo_id, turno: t.id }));
+  D.turnos.filter(t => t.gap > 0).forEach(t => { const g = D.gdec[t.id] || { km: 0, sin: t.gap, usos: [] }; if (g.sin <= 2) return; a.push({ k: 'gap:' + t.id, t: 'gap', tit: `${nf(g.sin)} km fuera de turno sin justificar`, txt: `El turno del ${fFecha(t.inicio)} empezó con el odómetro en ${nf(t.odo_ini)}, ${nf(t.gap)} km más que el cierre anterior.${g.km ? ` El chofer declaró ${nf(g.km)} km (${g.usos.map(u => usoMotivo(u.motivo).toLowerCase()).join(', ')}).` : ' No declaró ningún uso fuera de turno.'}`, vid: t.vehiculo_id, turno: t.id, fuera: 1 }); });
+  D.usos.filter(u => !u.fin && diaKey(u.inicio) < diaKey(new Date())).forEach(u => a.push({ k: 'uab:' + u.id, t: 'abierto', tit: 'Uso fuera de turno sin terminar', txt: `${usoMotivo(u.motivo)}, desde el ${fFecha(u.inicio)} a las ${fHora(u.inicio)}.`, vid: u.vehiculo_id, fuera: 1 }));
   D.turnos.filter(t => turnoAlerta(D, t)).forEach(t => { const x = difTurno(D, t); a.push({ k: 'dif:' + t.id + ':' + umbral(), t: 'dif', tit: `Turno con ${nf(x.d)} km sin vale (+${x.p} %)`, txt: `${fFecha(t.inicio)}: ${nf(x.kr)} km reales en el odómetro contra ${nf(x.kv)} km cargados en vales.`, vid: t.vehiculo_id, turno: t.id }); });
   D.cargas.filter(c => !enTurno(D, c)).forEach(c => a.push({ k: 'comb:' + c.id, t: 'comb', tit: 'Carga de combustible fuera del turno', txt: `Ticket de ${nf(c.litros, 1)} L${c.estacion ? ' en ' + c.estacion : ''}, el ${fFecha(c.hora)} a las ${fHora(c.hora)}, fuera del horario de turno.`, vid: c.vehiculo_id, carga: c.id }));
   Object.values(st).filter(o => o.kml && o.desv < -15).forEach(o => a.push({ k: 'cons:' + o.v.id + ':' + A.mes, t: 'cons', tit: 'Consume más de lo esperado', txt: `Rinde ${nf(o.kml, 1)} km/L contra ${nf(o.v.consumo_ref, 1)} de referencia (${o.desv} %).`, vid: o.v.id }));
@@ -128,7 +138,7 @@ function avisarEmergencias() {
   try { const c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.setValueAtTime(.25, c.currentTime); o.start(); o.stop(c.currentTime + .6); } catch (e) { }
 }
 function cuentas() {
-  const D = A.per; return { control: [alertas(D).length, 'r'], mapa: [Object.values(A.ubic).filter(u => Date.now() - new Date(u.actualizado) < 180000).length, 'g'], turnos: [D.turnos.length], checks: [D.checks.filter(c => c.no_cumple > 0).length || D.checks.length, D.checks.some(c => c.no_cumple > 0) ? 'r' : ''], vales: [D.vales.length], comb: [D.cargas.length], nov: (() => { const p = D.novedades.filter(n => !n.revisada).length; return [p || D.novedades.length, p ? 'r' : '']; })(), serv: [A.cat.servicios.filter(s => s.activo).length], liq: [''], tar: [A.cat.tarifas.length], inf: [''], cfgv: [A.cat.vehiculos.length], cfgr: [A.cat.recorridos.filter(r => r.activo).length], cfgs: [A.cat.servicios.length] };
+  const D = A.per; return { control: [alertas(D).length, 'r'], mapa: [Object.values(A.ubic).filter(u => Date.now() - new Date(u.actualizado) < 180000).length, 'g'], turnos: [D.turnos.length], fuera: (() => { const n = D.turnos.filter(t => t.gap > 0 && (D.gdec[t.id] || {}).sin > 2).length; return [n || D.usos.length, n ? 'r' : '']; })(), checks: [D.checks.filter(c => c.no_cumple > 0).length || D.checks.length, D.checks.some(c => c.no_cumple > 0) ? 'r' : ''], vales: [D.vales.length], comb: [D.cargas.length], nov: (() => { const p = D.novedades.filter(n => !n.revisada).length; return [p || D.novedades.length, p ? 'r' : '']; })(), serv: [A.cat.servicios.filter(s => s.activo).length], liq: [''], tar: [A.cat.tarifas.length], inf: [''], cfgv: [A.cat.vehiculos.length], cfgr: [A.cat.recorridos.filter(r => r.activo).length], cfgs: [A.cat.servicios.length] };
 }
 function renderPanel() {
   if (A.tab !== 'mapa' && A.map) { A.map.remove(); A.map = null; A.mk = {}; }
@@ -136,12 +146,12 @@ function renderPanel() {
   $('#sidenav').innerHTML = TABS.map(([k, l]) => `<button data-go="${k}" aria-current="${A.tab === k}">${badge(k)}${l}</button>`).join('');
   document.querySelectorAll('.dd .menu').forEach(m => m.innerHTML = GRUPOS[m.dataset.g].map(k => `<button data-go="${k}"><span>${lab(k)}</span>${badge(k)}</button>`).join(''));
   $('#mes').value = A.mes;
-  const f = { control: pControl, mapa: pMapa, turnos: pTurnos, checks: pChecks, vales: pVales, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfgs: pCfgS }[A.tab];
+  const f = { control: pControl, mapa: pMapa, turnos: pTurnos, fuera: pFuera, checks: pChecks, vales: pVales, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfgs: pCfgS }[A.tab];
   $('#pane').innerHTML = f();
   if (A.tab === 'mapa') mapaIniciar();
   if (A.tab === 'cfgv') cargarAccesos();
 }
-const alertaHTML = a => `<div class="alert t-${a.t}">${a.vid ? PLATE(V(a.vid).patente) : '<span></span>'}<div><strong>${esc(a.tit)}</strong><p>${esc(a.txt)}${a.vid ? ` <span class="muted">Chofer: ${esc(a.ch || V(a.vid).chofer_nombre || '—')}.</span>` : ''}</p></div><div class="acts">${a.nov ? `<button class="btn sm" data-a="verNov" data-id="${a.nov}">Ver novedad</button>` : ''}${a.check ? `<button class="btn sm" data-a="verCheck" data-id="${a.check}">Ver check</button>` : ''}${a.turno ? `<button class="btn sm" data-a="verTurno" data-id="${a.turno}">Ver turno</button>` : ''}${a.carga ? `<button class="btn sm" data-a="verCarga" data-id="${a.carga}">Ver ticket</button>` : ''}${a.vf ? '<button class="btn sm" data-a="valesSinFoto">Ver vales</button>' : ''}<button class="btn sm" data-a="revisar" data-k="${esc(a.k)}">Marcar revisada</button></div></div>`;
+const alertaHTML = a => `<div class="alert t-${a.t}">${a.vid ? PLATE(V(a.vid).patente) : '<span></span>'}<div><strong>${esc(a.tit)}</strong><p>${esc(a.txt)}${a.vid ? ` <span class="muted">Chofer: ${esc(a.ch || V(a.vid).chofer_nombre || '—')}.</span>` : ''}</p></div><div class="acts">${a.nov ? `<button class="btn sm" data-a="verNov" data-id="${a.nov}">Ver novedad</button>` : ''}${a.check ? `<button class="btn sm" data-a="verCheck" data-id="${a.check}">Ver check</button>` : ''}${a.turno ? `<button class="btn sm" data-a="verTurno" data-id="${a.turno}">Ver turno</button>` : ''}${a.carga ? `<button class="btn sm" data-a="verCarga" data-id="${a.carga}">Ver ticket</button>` : ''}${a.vf ? '<button class="btn sm" data-a="valesSinFoto">Ver vales</button>' : ''}${a.fuera ? '<button class="btn sm" data-go="fuera">Ver fuera de turno</button>' : ''}<button class="btn sm" data-a="revisar" data-k="${esc(a.k)}">Marcar revisada</button></div></div>`;
 
 function pControl() {
   const D = A.per, st = Object.values(stats(D)), al = alertas(D), au = st.filter(o => o.auto);
@@ -150,14 +160,15 @@ function pControl() {
   const flota = A.cat.vehiculos.filter(v => v.activo).map(v => {
     const t = D.turnos.find(t => t.vehiculo_id === v.id && !t.fin), vc = D.vales.find(x => x.vehiculo_id === v.id && !x.fin), u = A.ubic[v.id];
     let e, cl;
-    if (vc) { e = 'En viaje: ' + vc.descripcion; cl = 'b'; } else if (t) { e = 'En turno desde ' + fHora(t.inicio); cl = 'p'; }
+    const uso = D.usos.find(x => x.vehiculo_id === v.id && !x.fin);
+    if (vc) { e = 'En viaje: ' + vc.descripcion; cl = 'b'; } else if (uso) { e = 'Fuera de turno: ' + usoMotivo(uso.motivo).toLowerCase(); cl = 'a'; } else if (t) { e = 'En turno desde ' + fHora(t.inicio); cl = 'p'; }
     else { const c = (D.txv[v.id] || []).filter(x => x.fin && diaKey(x.fin) === hoy).pop(); e = c ? 'Turno cerrado ' + fHora(c.fin) : 'Sin turno hoy'; cl = c ? 'ok' : 'g'; }
-    return `<tr><td>${PLATE(v.patente)}</td><td>${esc(v.chofer_nombre)}<div class="small muted">${esc(v.modelo)}</div></td><td><span class="tag ${cl}">${esc(e)}</span>${u && (t || vc) ? `<div class="small muted">GPS ${hace(u.actualizado)}</div>` : ''}</td></tr>`;
+    return `<tr><td>${PLATE(v.patente)}</td><td>${esc(v.chofer_nombre)}<div class="small muted">${esc(v.modelo)}</div></td><td><span class="tag ${cl}">${esc(e)}</span>${u && (t || vc || uso) ? `<div class="small muted">GPS ${hace(u.actualizado)}</div>` : ''}</td></tr>`;
   }).join('');
   return `<h2>Control · ${esc(nombreMes(A.mes))}</h2>
   <div class="kpis">
     <div class="kpi"><span class="small muted">Km reales (odómetro, autos)</span><b>${nf(kmO)}</b><span class="small muted">En vales: ${nf(kmV)}${kmV ? ` (${kmO >= kmV ? '+' : ''}${nf((kmO / kmV - 1) * 100, 1)} %)` : ''}</span></div>
-    <div class="kpi ${gap ? 'w' : ''}"><span class="small muted">Km fuera de turno</span><b>${nf(gap)}</b><span class="small muted">en ${gaps} ocasiones</span></div>
+    <div class="kpi ${gap ? 'w' : ''}"><span class="small muted">Km fuera de turno</span><b>${nf(gap)}</b><span class="small muted">en ${gaps} ${gaps === 1 ? 'ocasión' : 'ocasiones'}</span></div>
     <div class="kpi"><span class="small muted">Vales · turnos</span><b>${nf(D.vales.length)}</b><span class="small muted">${nf(D.turnos.length)} turnos · ${nf(lt)} L de combustible</span></div>
     <div class="kpi ${al.length ? 'w' : ''}"><span class="small muted">Alertas para revisar</span><b>${al.length}</b><span class="small muted">Odómetro, combustible y fotos</span></div>
   </div>
@@ -189,7 +200,7 @@ function abrirSitrack() {
 function mapaLista() {
   const el = $('#mlist'); if (!el) return;
   const vs = A.cat.vehiculos.filter(v => v.activo).sort((a, b) => (A.ubic[b.id] ? new Date(A.ubic[b.id].actualizado) : 0) - (A.ubic[a.id] ? new Date(A.ubic[a.id].actualizado) : 0));
-  el.innerHTML = vs.map(v => { const u = A.ubic[v.id], [c, t] = estadoUbic(u), tu = A.per.turnos.find(x => x.vehiculo_id === v.id && !x.fin); return `<button data-a="mapVeh" data-id="${v.id}" aria-current="${A.selVeh === v.id}">${PLATE(v.patente)}<span>${esc(v.chofer_nombre)}</span><span class="st"><span class="tag ${c === '' ? 'ok' : c === 'amb' ? 'a' : 'g'}">${esc(t)}</span> ${u && u.velocidad != null && c === '' ? nf(u.velocidad) + ' km/h' : ''}${tu ? ' · en turno' : ''}</span></button>`; }).join('');
+  el.innerHTML = vs.map(v => { const u = A.ubic[v.id], [c, t] = estadoUbic(u), tu = A.per.turnos.find(x => x.vehiculo_id === v.id && !x.fin), fu = A.per.usos.find(x => x.vehiculo_id === v.id && !x.fin); return `<button data-a="mapVeh" data-id="${v.id}" aria-current="${A.selVeh === v.id}">${PLATE(v.patente)}<span>${esc(v.chofer_nombre)}</span><span class="st"><span class="tag ${c === '' ? 'ok' : c === 'amb' ? 'a' : 'g'}">${esc(t)}</span> ${u && u.velocidad != null && c === '' ? nf(u.velocidad) + ' km/h' : ''}${tu ? ' · en turno' : fu ? ' · fuera de turno' : ''}</span></button>`; }).join('');
 }
 function mapaIniciar() {
   mapaLista();
@@ -224,6 +235,17 @@ async function recorridoHoy(id) {
     toast(`Recorrido de hoy: ${nf(kmRuta(p), 1)} km según el GPS del celular.`);
   } catch (e) { toast(traducirError(e)); }
 }
+async function recorridoRango(id, desde, hasta, titulo) {
+  if (!A.map) { toast('Abrí el mapa para ver el recorrido.'); return; }
+  try {
+    const p = await A.db.posiciones(id, desde, hasta || new Date().toISOString());
+    if (A.ruta) { A.ruta.remove(); A.ruta = null; }
+    if (p.length < 2) { toast('No hay recorrido de GPS registrado para ese horario.'); return; }
+    A.ruta = L.polyline(p.map(x => [x.lat, x.lng]), { color: '#9c3d94', weight: 4, opacity: .85 }).addTo(A.map);
+    A.map.fitBounds(A.ruta.getBounds(), { padding: [30, 30] });
+    toast(`${titulo}: ${nf(kmRuta(p), 1)} km según el GPS del celular.`, 6000);
+  } catch (e) { toast(traducirError(e)); }
+}
 function kmRuta(p) { let k = 0; for (let i = 1; i < p.length; i++) { const a = p[i - 1], b = p[i], R = 6371, dLa = (b.lat - a.lat) * Math.PI / 180, dLo = (b.lng - a.lng) * Math.PI / 180, x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * Math.PI / 180) * Math.cos(b.lat * Math.PI / 180) * Math.sin(dLo / 2) ** 2; k += 2 * R * Math.asin(Math.sqrt(x)); } return k; }
 
 /* ---------- tablas ---------- */
@@ -241,7 +263,7 @@ function pTurnos() {
   <div><label for="umbral">Alertar si la diferencia supera (%)</label><input id="umbral" type="number" min="5" max="100" value="${umbral()}"></div></div>
   <p class="small muted">${nf(tot)} turnos</p>
   <div class="scroll"><table class="stack"><thead><tr><th>Fecha</th><th>Chofer</th><th>Vehículo</th><th>Horario</th><th class="n">Horas</th><th>Odómetro</th><th class="n">Km reales</th><th class="n">Km en vales</th><th class="n">Diferencia</th><th class="n">Fuera de turno</th><th>Check</th><th>Fotos</th><th></th></tr></thead><tbody>
-  ${l.slice(0, A.lim).map(t => { const x = difTurno(D, t), al = turnoAlerta(D, t), v = V(t.vehiculo_id), ck = D.cxt[t.id]; return `<tr><td class="nw">${fFecha(t.inicio)}${finde(t.inicio) ? ' <span class="tag a">Fin de semana</span>' : ''}${EDIT(t)}</td><td>${esc(CH(t))}</td><td>${PLATE(v.patente)}</td><td class="nw">${fHora(t.inicio)}–${t.fin ? fHora(t.fin) : '<span class="tag b">abierto</span>'}</td><td class="n">${t.fin ? nf(horasT(t), 1) : ''}</td><td class="nw">${nf(t.odo_ini)} → ${t.fin ? nf(t.odo_fin) : '…'}</td><td class="n">${t.fin ? nf(x.kr) : ''}</td><td class="n">${nf(x.kv)}</td><td class="n">${t.fin ? `<span class="tag ${al ? 'w' : 'ok'}">${x.d >= 0 ? '+' : ''}${nf(x.d)} (${x.p} %)</span>` : ''}</td><td class="n">${t.gap > 0 ? `<span class="tag w">${t.gap} km</span>` : ''}</td><td>${ck ? `<button class="btn sm" data-a="verCheck" data-id="${ck.id}">${ck.no_cumple ? `<span style="color:var(--warn)">${ck.no_cumple} no cumple</span>` : 'OK'}</button>` : '<span class="muted small">—</span>'}</td><td class="nw">${t.foto_ini ? `<button class="btn sm" data-a="foto" data-p="${esc(t.foto_ini)}" data-t="Tablero al iniciar">Inicio</button>` : ''} ${t.foto_fin ? `<button class="btn sm" data-a="foto" data-p="${esc(t.foto_fin)}" data-t="Tablero al cerrar">Cierre</button>` : ''}</td><td><div class="acts-c"><button class="btn sm" data-a="editTurno" data-id="${t.id}">Editar</button> <button class="btn sm" data-a="borrarReg" data-tabla="turnos" data-id="${t.id}">Borrar</button></div></td></tr>`; }).join('') || '<tr><td class="empty" colspan="13">No hay turnos en este período.</td></tr>'}
+  ${l.slice(0, A.lim).map(t => { const x = difTurno(D, t), al = turnoAlerta(D, t), v = V(t.vehiculo_id), ck = D.cxt[t.id]; return `<tr><td class="nw">${fFecha(t.inicio)}${finde(t.inicio) ? ' <span class="tag a">Fin de semana</span>' : ''}${EDIT(t)}</td><td>${esc(CH(t))}</td><td>${PLATE(v.patente)}</td><td class="nw">${fHora(t.inicio)}–${t.fin ? fHora(t.fin) : '<span class="tag b">abierto</span>'}</td><td class="n">${t.fin ? nf(horasT(t), 1) : ''}</td><td class="nw">${nf(t.odo_ini)} → ${t.fin ? nf(t.odo_fin) : '…'}</td><td class="n">${t.fin ? nf(x.kr) : ''}</td><td class="n">${nf(x.kv)}</td><td class="n">${t.fin ? `<span class="tag ${al ? 'w' : 'ok'}">${x.d >= 0 ? '+' : ''}${nf(x.d)} (${x.p} %)</span>` : ''}</td><td class="n">${t.gap > 0 ? `<span class="tag ${(A.per.gdec[t.id] || {}).sin <= 2 ? 'ok' : 'w'}" title="${(A.per.gdec[t.id] || {}).sin <= 2 ? 'Justificado con un uso fuera de turno declarado' : 'Sin justificar'}">${t.gap} km</span>` : ''}</td><td>${ck ? `<button class="btn sm" data-a="verCheck" data-id="${ck.id}">${ck.no_cumple ? `<span style="color:var(--warn)">${ck.no_cumple} no cumple</span>` : 'OK'}</button>` : '<span class="muted small">—</span>'}</td><td class="nw">${t.foto_ini ? `<button class="btn sm" data-a="foto" data-p="${esc(t.foto_ini)}" data-t="Tablero al iniciar">Inicio</button>` : ''} ${t.foto_fin ? `<button class="btn sm" data-a="foto" data-p="${esc(t.foto_fin)}" data-t="Tablero al cerrar">Cierre</button>` : ''}</td><td><div class="acts-c"><button class="btn sm" data-a="editTurno" data-id="${t.id}">Editar</button> <button class="btn sm" data-a="borrarReg" data-tabla="turnos" data-id="${t.id}">Borrar</button></div></td></tr>`; }).join('') || '<tr><td class="empty" colspan="13">No hay turnos en este período.</td></tr>'}
   </tbody></table></div>${masBtn(tot)}`;
 }
 function pChecks() {
@@ -276,8 +298,34 @@ function pComb() {
   const D = A.per, l = D.cargas.slice().sort((a, b) => b.hora.localeCompare(a.hora));
   return `<h2>Cargas de combustible</h2><p class="small muted">Cada carga se compara con el horario del turno de ese vehículo. Si fue fuera del turno, aparece una alerta en Control.</p>
   <div class="scroll"><table class="stack"><thead><tr><th>Fecha</th><th>Vehículo</th><th>Chofer</th><th>Estación</th><th class="n">Litros</th><th class="n">Importe</th><th class="n">Km tablero</th><th>Ticket</th><th>Horario</th><th>Ubicación</th><th></th></tr></thead><tbody>
-  ${l.map(c => { const v = V(c.vehiculo_id); return `<tr><td class="nw">${fFecha(c.hora)} ${fHora(c.hora)}${EDIT(c)}</td><td>${PLATE(v.patente)}</td><td>${esc(CH(c))}</td><td>${esc(c.estacion)}</td><td class="n">${nf(c.litros, 1)}</td><td class="n">$ ${nf(c.importe)}</td><td class="n">${c.odometro ? nf(c.odometro) : '—'}</td><td>${c.foto ? `<button class="btn sm" data-a="foto" data-p="${esc(c.foto)}" data-t="Ticket ${fFecha(c.hora)} ${fHora(c.hora)}">Ver</button>` : '<span class="tag w">Falta</span>'}</td><td>${enTurno(D, c) ? '<span class="tag ok">Dentro del turno</span>' : '<span class="tag w">Fuera del turno</span>'}</td><td>${c.lat ? `<a href="https://maps.google.com/?q=${c.lat},${c.lng}" target="_blank" rel="noopener">Ver mapa</a>` : '—'}</td><td><div class="acts-c"><button class="btn sm" data-a="editCarga" data-id="${c.id}">Editar</button> <button class="btn sm" data-a="borrarReg" data-tabla="cargas" data-id="${c.id}">Borrar</button></div></td></tr>`; }).join('') || '<tr><td class="empty" colspan="11">No hay cargas en este período.</td></tr>'}
+  ${l.map(c => { const v = V(c.vehiculo_id); return `<tr><td class="nw">${fFecha(c.hora)} ${fHora(c.hora)}${EDIT(c)}</td><td>${PLATE(v.patente)}</td><td>${esc(CH(c))}</td><td>${esc(c.estacion)}</td><td class="n">${nf(c.litros, 1)}</td><td class="n">$ ${nf(c.importe)}</td><td class="n">${c.odometro ? nf(c.odometro) : '—'}</td><td>${c.foto ? `<button class="btn sm" data-a="foto" data-p="${esc(c.foto)}" data-t="Ticket ${fFecha(c.hora)} ${fHora(c.hora)}">Ver</button>` : '<span class="tag w">Falta</span>'}</td><td>${!enTurno(D, c) ? '<span class="tag w">Fuera del turno</span>' : enUso(D, c) ? '<span class="tag a">En uso declarado</span>' : '<span class="tag ok">Dentro del turno</span>'}</td><td>${c.lat ? `<a href="https://maps.google.com/?q=${c.lat},${c.lng}" target="_blank" rel="noopener">Ver mapa</a>` : '—'}</td><td><div class="acts-c"><button class="btn sm" data-a="editCarga" data-id="${c.id}">Editar</button> <button class="btn sm" data-a="borrarReg" data-tabla="cargas" data-id="${c.id}">Borrar</button></div></td></tr>`; }).join('') || '<tr><td class="empty" colspan="11">No hay cargas en este período.</td></tr>'}
   </tbody></table></div>`;
+}
+function pFuera() {
+  const D = A.per, fv = x => !A.f.veh || x.vehiculo_id === A.f.veh;
+  const st = Object.values(stats(D)).filter(o => (o.gap || o.usos || o.cfuera) && (!A.f.veh || o.v.id === A.f.veh));
+  const gaps = D.turnos.filter(t => t.gap > 0 && fv(t)).sort((a, b) => b.inicio.localeCompare(a.inicio));
+  const us = D.usos.filter(fv).sort((a, b) => b.inicio.localeCompare(a.inicio)), cf = D.cargas.filter(c => fv(c) && !enTurno(D, c));
+  const tg = gaps.reduce((a, t) => a + t.gap, 0), td = gaps.reduce((a, t) => a + ((D.gdec[t.id] || {}).km || 0), 0), tsin = gaps.reduce((a, t) => a + ((D.gdec[t.id] || {}).sin ?? t.gap), 0);
+  return `<div class="hdr"><h2>Fuera de turno · ${esc(nombreMes(A.mes))}</h2><button class="btn" data-a="copiarFuera">Copiar para Excel</button></div>
+  <p class="small muted">Los km fuera de turno salen del odómetro: la diferencia entre el cierre de un turno y el inicio del siguiente. Si el chofer registra en la app el "Uso fuera de turno" (taller, lavado, traslado…), esos km quedan justificados.</p>
+  <div class="filters"><div><label for="fveh">Vehículo</label>${selVeh('fveh', A.f.veh)}</div></div>
+  <div class="kpis">
+    <div class="kpi ${tg ? 'w' : ''}"><span class="small muted">Km fuera de turno (odómetro)</span><b>${nf(tg)}</b><span class="small muted">en ${gaps.length} ${gaps.length === 1 ? 'ocasión' : 'ocasiones'}</span></div>
+    <div class="kpi"><span class="small muted">Declarados por el chofer</span><b>${nf(td)}</b><span class="small muted">${us.length} ${us.length === 1 ? 'uso fuera de turno registrado' : 'usos fuera de turno registrados'}</span></div>
+    <div class="kpi ${tsin ? 'w' : ''}"><span class="small muted">Sin justificar</span><b>${nf(tsin)}</b><span class="small muted">km sin uso declarado</span></div>
+    <div class="kpi ${cf.length ? 'w' : ''}"><span class="small muted">Cargas de combustible fuera de turno</span><b>${cf.length}</b><span class="small muted">sin turno ni uso declarado</span></div>
+  </div>
+  <div class="box"><h3>Por vehículo</h3><div class="scroll"><table class="stack"><thead><tr><th>Vehículo</th><th>Chofer</th><th class="n">Km fuera de turno</th><th class="n">Declarados</th><th class="n">Sin justificar</th><th class="n">Usos declarados</th><th class="n">Cargas fuera de turno</th></tr></thead><tbody>
+  ${st.sort((a, b) => b.gapSin - a.gapSin).map(o => `<tr><td>${PLATE(o.v.patente)}</td><td>${esc(o.v.chofer_nombre)}</td><td class="n">${nf(o.gap)}</td><td class="n">${nf(o.gapDec)}</td><td class="n">${o.gapSin ? `<span class="tag w">${nf(o.gapSin)}</span>` : '<span class="tag ok">0</span>'}</td><td class="n">${o.usos}</td><td class="n">${o.cfuera ? `<span class="tag w">${o.cfuera}</span>` : '0'}</td></tr>`).join('') || '<tr><td class="empty" colspan="7">Sin km ni usos fuera de turno en este período.</td></tr>'}
+  </tbody></table></div></div>
+  <div class="box"><h3>Km fuera de turno detectados por el odómetro</h3><div class="scroll"><table class="stack"><thead><tr><th>Turno siguiente</th><th>Vehículo</th><th>Chofer</th><th class="n">Odómetro</th><th class="n">Km</th><th>Declarado por el chofer</th><th>Estado</th><th></th></tr></thead><tbody>
+  ${gaps.slice(0, A.lim).map(t => { const g = D.gdec[t.id] || { km: 0, sin: t.gap, usos: [] }; return `<tr><td class="nw">${fFecha(t.inicio)} ${fHora(t.inicio)}</td><td>${PLATE(V(t.vehiculo_id).patente)}</td><td>${esc(CH(t))}</td><td class="n nw">${nf(t.odo_ini - t.gap)} → ${nf(t.odo_ini)}</td><td class="n">${nf(t.gap)}</td><td>${g.usos.map(u => `${esc(usoMotivo(u.motivo))} <span class="muted">(${nf(u.odo_fin - u.odo_ini)} km, ${fFecha(u.inicio)} ${fHora(u.inicio)})</span>`).join('<br>') || '<span class="muted">Nada</span>'}</td><td>${g.sin <= 2 ? '<span class="tag ok">Justificado</span>' : g.km ? `<span class="tag a">${nf(g.sin)} km sin justificar</span>` : '<span class="tag w">Sin justificar</span>'}</td><td><button class="btn sm" data-a="verTurno" data-id="${t.id}">Ver turno</button></td></tr>`; }).join('') || '<tr><td class="empty" colspan="8">No hubo km fuera de turno en este período.</td></tr>'}
+  </tbody></table></div>${masBtn(gaps.length)}</div>
+  <div class="box"><h3>Usos fuera de turno registrados por los choferes</h3><div class="scroll"><table class="stack"><thead><tr><th>Fecha</th><th>Vehículo</th><th>Chofer</th><th>Motivo</th><th>Horario</th><th class="n">Odómetro</th><th class="n">Km</th><th>Fotos</th><th>Ubicación</th><th></th></tr></thead><tbody>
+  ${us.map(u => { const v = V(u.vehiculo_id), fs = u.fotos || []; return `<tr><td class="nw">${fFecha(u.inicio)}${EDIT(u)}</td><td>${PLATE(v.patente)}</td><td>${esc(CH(u))}</td><td>${esc(usoMotivo(u.motivo))}${u.detalle ? `<div class="small muted">${esc(u.detalle)}</div>` : ''}</td><td class="nw">${fHora(u.inicio)}–${u.fin ? fHora(u.fin) : '<span class="tag p">en curso</span>'}</td><td class="n nw">${nf(u.odo_ini)} → ${u.odo_fin != null ? nf(u.odo_fin) : '…'}</td><td class="n">${u.odo_fin != null ? nf(u.odo_fin - u.odo_ini) : ''}</td><td><div class="nov-fotos">${fs.map((f, i) => `<button class="btn sm" data-a="foto" data-p="${esc(f)}" data-t="Fuera de turno · ${esc(v.patente)} · ${i ? 'final' : 'inicio'}">${fs.length > 1 ? (i ? 'Final' : 'Inicio') : 'Ver'}</button>`).join('') || '—'}</div></td><td>${u.lat_ini ? `<a href="https://maps.google.com/?q=${u.lat_ini},${u.lng_ini}" target="_blank" rel="noopener">Inicio</a>` : ''}${u.lat_fin ? ` · <a href="https://maps.google.com/?q=${u.lat_fin},${u.lng_fin}" target="_blank" rel="noopener">Fin</a>` : ''}${!u.lat_ini && !u.lat_fin ? '—' : ''}</td><td><div class="acts-c">${u.fin ? `<button class="btn sm" data-a="recorridoUso" data-id="${u.id}">Recorrido</button> ` : ''}<button class="btn sm" data-a="editUso" data-id="${u.id}">Editar</button> <button class="btn sm" data-a="borrarReg" data-tabla="usos" data-id="${u.id}">Borrar</button></div></td></tr>`; }).join('') || '<tr><td class="empty" colspan="10">Los choferes no registraron usos fuera de turno en este período.</td></tr>'}
+  </tbody></table></div></div>
+  ${cf.length ? `<div class="box"><h3>Cargas de combustible fuera de turno</h3><div class="scroll"><table class="stack"><thead><tr><th>Fecha</th><th>Vehículo</th><th>Chofer</th><th>Estación</th><th class="n">Litros</th><th>Ticket</th></tr></thead><tbody>${cf.map(c => `<tr><td class="nw">${fFecha(c.hora)} ${fHora(c.hora)}</td><td>${PLATE(V(c.vehiculo_id).patente)}</td><td>${esc(CH(c))}</td><td>${esc(c.estacion)}</td><td class="n">${nf(c.litros, 1)}</td><td>${c.foto ? `<button class="btn sm" data-a="foto" data-p="${esc(c.foto)}" data-t="Ticket ${fFecha(c.hora)}">Ver</button>` : '<span class="tag w">Falta</span>'}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
 }
 function pNov() {
   let l = A.per.novedades.slice().sort((a, b) => b.hora.localeCompare(a.hora));
@@ -333,7 +381,7 @@ function pInf() {
     <div class="form-grid"><label class="field"><span>Desde</span><input type="date" id="idesde" value="${diaKey(d)}"></label><label class="field"><span>Hasta</span><input type="date" id="ihasta" value="${diaKey(h)}"></label>
     <label class="field full"><span>Vehículo</span>${selVeh('iveh', '')}</label></div>
     <p class="small muted" style="margin:4px 0">Secciones</p>
-    ${[['res', 'Resumen y alertas', 1], ['chk', 'Checks pre-uso (puntos que no cumplen y service)', 1], ['nov', 'Novedades y emergencias', 1], ['km', 'Km por vehículo (odómetro, vales, fuera de turno)', 1], ['vch', 'Vales y horas por chofer', 1], ['comb', 'Combustible, consumo y huella de carbono', 1], ['liq', 'Liquidación Arauco', 1], ['serv', 'Servicios fijos', 1], ['dv', 'Detalle de todos los vales', 0], ['dt', 'Detalle de todos los turnos', 0], ['dc', 'Detalle de cargas de combustible', 0]].map(([k, l, on]) => `<label class="chk"><input type="checkbox" data-sec="${k}" ${on ? 'checked' : ''}> ${l}</label>`).join('')}
+    ${[['res', 'Resumen y alertas', 1], ['chk', 'Checks pre-uso (puntos que no cumplen y service)', 1], ['nov', 'Novedades y emergencias', 1], ['fuera', 'Fuera de turno (km detectados y usos declarados)', 1], ['km', 'Km por vehículo (odómetro, vales, fuera de turno)', 1], ['vch', 'Vales y horas por chofer', 1], ['comb', 'Combustible, consumo y huella de carbono', 1], ['liq', 'Liquidación Arauco', 1], ['serv', 'Servicios fijos', 1], ['dv', 'Detalle de todos los vales', 0], ['dt', 'Detalle de todos los turnos', 0], ['dc', 'Detalle de cargas de combustible', 0]].map(([k, l, on]) => `<label class="chk"><input type="checkbox" data-sec="${k}" ${on ? 'checked' : ''}> ${l}</label>`).join('')}
     <button class="btn p" style="margin-top:12px" data-a="pdfGeneral">Generar PDF</button></div>
   <div><div class="box"><h3>Informe de un viaje</h3><p class="small muted">También podés generarlo desde la lista de Vales, con el botón PDF de cada fila.</p>
     <label class="field"><span>Número de vale</span><input id="ivale" inputmode="numeric" placeholder="Ej.: 1052"></label><button class="btn p" data-a="pdfValeN">Generar PDF del viaje</button></div>
@@ -394,6 +442,9 @@ function guardarTarCampos() {
   if (JSON.stringify(t) !== JSON.stringify(L[0])) A.tarEdit = t;
 }
 const accPanel = {
+  editUso: d => { const u = A.per.usos.find(x => String(x.id) === String(d.id)); if (!u) return; formModal('Editar uso fuera de turno · ' + V(u.vehiculo_id).patente, [{ k: 'motivo', label: 'Motivo', type: 'select', full: 1, opts: USO_MOTIVOS }, { k: 'detalle', label: 'Detalle', full: 1 }, { k: 'inicio', label: 'Inicio', type: 'datetime-local' }, { k: 'fin', label: 'Fin (vacío = en curso)', type: 'datetime-local' }, { k: 'odo_ini', label: 'Odómetro al empezar', type: 'number', req: 1 }, { k: 'odo_fin', label: 'Odómetro al terminar', type: 'number' }], u, o => { if (!o.inicio) throw new Error('Falta la fecha de inicio.'); if (!!o.fin !== (o.odo_fin != null)) throw new Error('Para terminarlo, cargá la hora de fin y el odómetro final (o dejá los dos vacíos).'); if (o.odo_fin != null && o.odo_fin < o.odo_ini) throw new Error('El odómetro final no puede ser menor al inicial.'); return A.db.guardar('usos', { id: u.id, ...o }); }, true); },
+  recorridoUso: async d => { const u = A.per.usos.find(x => String(x.id) === String(d.id)); if (!u) return; A.tab = 'mapa'; localStorage.setItem('gtflota-tab', 'mapa'); renderPanel(); await new Promise(r => setTimeout(r, 300)); recorridoRango(u.vehiculo_id, u.inicio, u.fin, 'Uso fuera de turno · ' + usoMotivo(u.motivo)); },
+  copiarFuera: () => copiar(['Fecha\tPatente\tChofer\tMotivo\tDetalle\tInicio\tFin\tOdómetro inicio\tOdómetro fin\tKm', ...A.per.usos.map(u => [fFechaL(u.inicio), V(u.vehiculo_id).patente, CH(u), usoMotivo(u.motivo), (u.detalle || '').replace(/\s+/g, ' '), fHora(u.inicio), u.fin ? fHora(u.fin) : 'en curso', u.odo_ini, u.odo_fin ?? '', u.odo_fin != null ? u.odo_fin - u.odo_ini : ''].join('\t')), '', 'Km fuera de turno detectados', 'Turno siguiente\tPatente\tChofer\tOdómetro desde\tOdómetro hasta\tKm\tDeclarados\tSin justificar', ...A.per.turnos.filter(t => t.gap > 0).map(t => { const g = A.per.gdec[t.id] || { km: 0, sin: t.gap }; return [fFechaL(t.inicio) + ' ' + fHora(t.inicio), V(t.vehiculo_id).patente, CH(t), t.odo_ini - t.gap, t.odo_ini, t.gap, g.km, g.sin].join('\t'); })].join('\n')),
   verNov: d => {
     const n = A.per.novedades.find(x => String(x.id) === String(d.id)); if (!n) return; const v = V(n.vehiculo_id), t = n.turno_id && A.per.turnos.find(x => x.id === n.turno_id), fs = n.fotos || [];
     modal(`<h3>${n.emergencia ? '<span class="tag em">Emergencia</span> ' : ''}${esc(novTipo(n.tipo))} · ${esc(v.patente)}</h3><p>${fFechaL(n.hora)} ${fHora(n.hora)} · ${esc(CH(n))}${n.odometro != null ? ' · ' + nf(n.odometro) + ' km' : ''}${t ? `<br><span class="small muted">Durante el turno de las ${fHora(t.inicio)}${t.fin ? '–' + fHora(t.fin) : ' (abierto)'}</span>` : ''}${EDIT(n)}</p>
@@ -430,7 +481,7 @@ const accPanel = {
   pdfVale: d => { const v = A.per.vales.find(x => String(x.id) === String(d.id)); if (v) pdfVale(v); },
   pdfValeN: async () => { const n = ($('#ivale').value || '').trim(); const v = A.per.vales.find(x => String(x.id) === n); if (v) return pdfVale(v); toast('No encontré ese vale en el período elegido. Cambiá el mes arriba y volvé a intentar.'); },
   pdfGeneral: () => { const sec = {}; document.querySelectorAll('[data-sec]').forEach(c => sec[c.dataset.sec] = c.checked); pdfGeneral({ desde: $('#idesde').value, hasta: $('#ihasta').value, veh: $('#iveh').value, sec }); },
-  pdfGeneralRapido: () => pdfGeneral({ desde: diaKey(A.desde), hasta: diaKey(new Date(A.hasta - 864e5)), veh: '', sec: { res: 1, nov: 1, km: 1, vch: 1, comb: 1, liq: 1, serv: 1 } }),
+  pdfGeneralRapido: () => pdfGeneral({ desde: diaKey(A.desde), hasta: diaKey(new Date(A.hasta - 864e5)), veh: '', sec: { res: 1, nov: 1, fuera: 1, km: 1, vch: 1, comb: 1, liq: 1, serv: 1 } }),
   editVeh: d => { const v = d.id ? A.cat.vehiculos.find(x => x.id === d.id) : {}; formModal(d.id ? 'Editar vehículo' : 'Agregar vehículo', [{ k: 'patente', label: 'Patente', req: 1 }, { k: 'modelo', label: 'Modelo' }, { k: 'tipo', label: 'Tipo', type: 'select', opts: [['auto', 'Auto'], ['combi', 'Combi'], ['colectivo', 'Colectivo']], def: 'auto' }, { k: 'combustible', label: 'Combustible', type: 'select', opts: [['nafta', 'Nafta'], ['gasoil', 'Gasoil']], def: 'nafta' }, { k: 'consumo_ref', label: 'Consumo de referencia (km por litro)', type: 'number', step: '0.1', def: 13, req: 1 }, { k: 'chofer_nombre', label: 'Chofer' }, { k: 'activo', label: 'Activo', type: 'check', def: true }], v, o => A.db.guardar('vehiculos', { ...(d.id ? { id: d.id } : {}), ...o, patente: o.patente.toUpperCase().trim() })); },
   pin: d => {
     const v = A.cat.vehiculos.find(x => x.id === d.id), tiene = A.accesos && A.accesos.has(d.id);
@@ -448,7 +499,7 @@ const accPanel = {
   editCarga: d => { const c = A.per.cargas.find(x => x.id === d.id); formModal('Editar carga de combustible', [{ k: 'hora', label: 'Fecha y hora', type: 'datetime-local' }, { k: 'estacion', label: 'Estación' }, { k: 'litros', label: 'Litros', type: 'number', step: '0.01', req: 1 }, { k: 'importe', label: 'Importe ($)', type: 'number', step: '0.01', req: 1 }, { k: 'odometro', label: 'Km del tablero', type: 'number' }], c, o => A.db.guardar('cargas', { id: c.id, ...o }), true); },
   editCheck: d => { const c = A.per.checks.find(x => x.id === d.id); formModal('Editar check pre-uso', [{ k: 'turno_laboral', label: 'Turno laboral' }, { k: 'km', label: 'Km', type: 'number' }, { k: 'km_service', label: 'Km del último service', type: 'number' }, { k: 'km_proximo_service', label: 'Próximo service (km)', type: 'number' }, { k: 'observaciones', label: 'Observaciones', type: 'textarea' }], c, o => A.db.guardar('checks', { id: c.id, ...o }), true); },
   borrarReg: d => {
-    const N = { turnos: 'el turno (y su check pre-uso)', vales: 'el vale N° ' + d.id, cargas: 'la carga de combustible', checks: 'el check pre-uso', novedades: 'la novedad' }[d.tabla];
+    const N = { turnos: 'el turno (y su check pre-uso)', vales: 'el vale N° ' + d.id, cargas: 'la carga de combustible', checks: 'el check pre-uso', novedades: 'la novedad', usos: 'el uso fuera de turno' }[d.tabla];
     modal(`<h3>¿Eliminar ${N}?</h3><p>Se borra definitivamente del sistema y no se puede deshacer.</p><div class="rowacts"><button class="btn" data-cerrar>Cancelar</button><button class="btn p" id="okBorrar" style="background:#d9480f;border-color:#d9480f">Eliminar</button></div>`);
     $('#okBorrar').onclick = async () => { try { cargando(true, 'Eliminando…'); await A.db.borrar(d.tabla, d.tabla === 'vales' ? Number(d.id) : d.id); cerrarModal(); await cargarPeriodo(true); toast('Eliminado.'); } catch (e) { toast(traducirError(e), 6000); } finally { cargando(false); } };
   },

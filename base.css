@@ -196,3 +196,6 @@ a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration
 .alert.t-nov{border-left-color:#e8a90c}
 .nov-fotos{display:flex;gap:6px;flex-wrap:wrap}
 .tag.em{background:#c92a2a;color:#fff}
+/* 1.0.7 · uso fuera de turno */
+.big-btn.alt.fuera{border-color:#9c3d94;color:light-dark(#7b2d74,#e3a6dc)}
+.vcard.fuera{border-color:#9c3d94}

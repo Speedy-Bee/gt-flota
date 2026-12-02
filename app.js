@@ -18,6 +18,10 @@ const CHECK_ITEMS = [['exterior', 'Verificación exterior'], ['limpia', 'Limpiap
 const NOV_TIPOS = [['pinchadura', 'Pinchadura de neumático'], ['rayon', 'Rayón o golpe en la carrocería'], ['choque', 'Choque o accidente'], ['falla', 'Falla mecánica'], ['pasajero', 'Problema con un pasajero'], ['control', 'Control policial o multa'], ['salud', 'Problema de salud'], ['otro', 'Otra novedad']];
 const novTipo = k => (NOV_TIPOS.find(t => t[0] === k) || [k, 'Novedad'])[1];
 const telEmergencia = () => String((A.cat && A.cat.config && A.cat.config.telefono_emergencia) || '').replace(/[^\d+]/g, '');
+const USO_MOTIVOS = [['taller', 'Llevar al taller o al service'], ['lavado', 'Lavado'], ['combustible', 'Cargar combustible'], ['traslado', 'Traslado a la base o a casa'], ['tramite', 'Trámite o gestión'], ['auxilio', 'Auxilio a otra unidad'], ['otro', 'Otro motivo']];
+const usoMotivo = k => (USO_MOTIVOS.find(t => t[0] === k) || [k, 'Uso fuera de turno'])[1];
+// Último odómetro conocido: cierre de turno o fin de un uso fuera de turno
+function ultimoReg(E) { const c = E.cierre, u = E.ultimoUso; if (u && (!c || u.odo_fin >= c.odo_fin)) return { odo: u.odo_fin, hora: u.fin, txt: 'fin del uso fuera de turno' }; return c ? { odo: c.odo_fin, hora: c.fin, txt: 'último cierre de turno' } : null; }
 const TURNOS_LAB = ['05 a 13 hs', '13 a 21 hs', '14 a 22 hs', '07:30 a 16:30 hs', '05 a 09 hs y 17 a 21 hs (turno cortado)', 'Otro (aclarar en observaciones)'];
 const recNombre = r => !r ? '' : r.tipo === 'km' ? `${r.origen} → ${r.destino}` : (CORTO[r.tipo] || r.origen + ' ' + r.destino);
 const hace = d => { const s = (Date.now() - new Date(d)) / 1000; if (s < 60) return 'hace ' + Math.max(1, Math.round(s)) + ' s'; if (s < 3600) return 'hace ' + Math.round(s / 60) + ' min'; if (s < 86400) return 'hace ' + Math.round(s / 3600) + ' h'; return fFecha(d) + ' ' + fHora(d); };
@@ -183,13 +187,13 @@ async function iniciarChofer() {
   A.vid = A.perfil.vehiculo_id; A.pant = 'home'; A.tmp = {};
   const v = V(A.vid);
   $('#app').innerHTML = `<div class="ch"><div class="ptop"><div class="pb">${GT_MINI}<span>${esc(v.patente)}</span></div><button id="btnSalir">Salir</button></div><div class="pbody" id="pbody"></div></div>`;
-  $('#btnSalir').onclick = () => { if (A.est && A.est.turno) { modal(`<h3>¿Salir con el turno abierto?</h3><p>El turno sigue abierto y se deja de enviar la ubicación. Podés volver a entrar después para cerrarlo.</p><div class="rowacts"><button class="btn" data-cerrar>Cancelar</button><button class="btn p" id="okSalir">Salir</button></div>`); $('#okSalir').onclick = () => { cerrarModal(); salir(); }; } else salir(); };
+  $('#btnSalir').onclick = () => { if (A.est && (A.est.turno || A.est.uso)) { modal(`<h3>¿Salir con el ${A.est.turno ? 'turno abierto' : 'uso fuera de turno en curso'}?</h3><p>${A.est.turno ? 'El turno' : 'El uso fuera de turno'} sigue abierto y se deja de enviar la ubicación. Podés volver a entrar después para cerrarlo.</p><div class="rowacts"><button class="btn" data-cerrar>Cancelar</button><button class="btn p" id="okSalir">Salir</button></div>`); $('#okSalir').onclick = () => { cerrarModal(); salir(); }; } else salir(); };
   await recargarChofer();
-  if (A.est.turno) iniciarUbicacion();
+  if (A.est.turno || A.est.uso) iniciarUbicacion();
   clearInterval(A.chTimer); A.chTimer = setInterval(() => { if (A.pant === 'home' && $('#pbody')) renderChofer(); }, 30000);
 }
 async function recargarChofer() {
-  try { A.est = await A.db.miEstado(A.vid); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [], novedades: [] } }; }
+  try { A.est = await A.db.miEstado(A.vid); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [], novedades: [], usos: [] } }; }
   renderChofer();
 }
 function campoFoto(label, req, key) {
@@ -208,11 +212,16 @@ function renderChofer() {
     const it = [...E.hoy.vales.map(x => [x.inicio, `${fHora(x.inicio)} ${esc(x.descripcion)}`, x.fin ? (x.foto ? '<span class="tag ok">Con foto</span>' : '<span class="tag w">Sin foto</span>') : '<span class="tag p">En curso</span>']),
       ...E.hoy.marcas.map(x => [x.hora, `${fHora(x.hora)} ${esc(x.tipo)}`, '<span class="tag ok">Registrado</span>']),
       ...E.hoy.cargas.map(x => [x.hora, `${fHora(x.hora)} Combustible ${nf(x.litros, 1)} L`, x.foto ? '<span class="tag ok">Con ticket</span>' : '<span class="tag w">Sin ticket</span>']),
+      ...(E.hoy.usos || []).map(x => [x.inicio, `${fHora(x.inicio)} Fuera de turno: ${esc(usoMotivo(x.motivo))}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
       ...(E.hoy.novedades || []).map(x => [x.hora, `${fHora(x.hora)} ${esc(novTipo(x.tipo))}`, x.revisada ? '<span class="tag ok">Vista por administración</span>' : x.emergencia ? '<span class="tag w">Emergencia enviada</span>' : '<span class="tag b">Enviada</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
     h = `<p style="margin:0 0 6px">Hola, <strong>${esc((v.chofer_nombre || A.perfil.nombre || '').split(' ')[0] || 'chofer')}</strong></p>
     <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(v.patente, true)}<div><strong>${esc(v.modelo)}</strong><div class="small muted">${v.tipo} · ${v.combustible}</div></div></div>`;
     if (!tu) {
-      h += `<div class="vcard small muted">No tenés un turno abierto.</div><button class="big-btn" data-ch="check">Iniciar turno</button><button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>`;
+      const us = E.uso;
+      h += us ? `<div class="vcard on live fuera"><div class="small muted">Uso fuera de turno desde las ${fHora(us.inicio)}${diaKey(us.inicio) !== diaKey(new Date()) ? ' del ' + fFecha(us.inicio) : ''}</div><strong style="font-size:19px">${esc(usoMotivo(us.motivo))}</strong>${us.detalle ? `<div class="small">${esc(us.detalle)}</div>` : ''}<div>Odómetro al empezar ${ODO(us.odo_ini)}</div><div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div><button class="big-btn" data-ch="uFin">Terminar uso fuera de turno</button></div>
+        <button class="big-btn alt" disabled>Iniciar turno</button><p class="small muted">Para iniciar el turno, primero terminá el uso fuera de turno.</p>`
+        : `<div class="vcard small muted">No tenés un turno abierto.</div><button class="big-btn" data-ch="check">Iniciar turno</button><button class="big-btn alt fuera" data-ch="uIni">Uso fuera de turno</button><p class="small muted" style="margin-top:-4px">Si movés el vehículo sin turno (taller, lavado, traslado), registralo acá.</p>`;
+      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>`;
     } else {
       const nv = E.hoy.vales.filter(x => x.turno_id === tu.id).length;
       h += `<div class="vcard on"><div class="small muted">Turno abierto ${diaKey(tu.inicio) !== diaKey(new Date()) ? 'el ' + fFecha(tu.inicio) + ' ' : ''}desde las ${fHora(tu.inicio)}</div><div>Odómetro al iniciar ${ODO(tu.odo_ini)}</div>${auto ? `<div class="small">${nv} viaje${nv === 1 ? '' : 's'} cargado${nv === 1 ? '' : 's'} hoy</div>` : ''}<div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div></div>`;
@@ -234,11 +243,11 @@ function renderChofer() {
     ${campoFoto('Foto de lo observado (opcional)', 0, 'fotoCheck')}
     <button class="big-btn" data-ch="checkOk">Continuar</button>`;
   } else if (p === 'tIni') {
-    const u = E.cierre, it = A.tmp.items || {}, nNo = Object.values(it).filter(x => x === false).length;
+    const u = ultimoReg(E), it = A.tmp.items || {}, nNo = Object.values(it).filter(x => x === false).length;
     h = `<button class="link" data-ch="volverCheck">← Volver al check</button><h3>Iniciar turno</h3>
     <div class="vcard ${nNo ? '' : 'on'}"><strong>Check pre-uso:</strong> ${CHECK_ITEMS.length - nNo} cumple${nNo ? ` · <span style="color:var(--warn);font-weight:700">${nNo} no cumple</span>` : ' · todo en orden'}</div>
-    <label class="field"><span>Kilometraje del tablero</span><input class="odoin" id="odo" type="number" inputmode="numeric" placeholder="${u ? u.odo_fin : ''}" value="${tv('odo')}"></label>
-    ${u ? `<p class="small muted" style="margin-top:-6px">Último cierre: ${nf(u.odo_fin)} km (${fFecha(u.fin)} ${fHora(u.fin)})</p>` : ''}${campoFoto('Foto del tablero (recomendada)')}
+    <label class="field"><span>Kilometraje del tablero</span><input class="odoin" id="odo" type="number" inputmode="numeric" placeholder="${u ? u.odo : ''}" value="${tv('odo')}"></label>
+    ${u ? `<p class="small muted" style="margin-top:-6px">${u.txt[0].toUpperCase() + u.txt.slice(1)}: ${nf(u.odo)} km (${fFecha(u.hora)} ${fHora(u.hora)})</p>` : ''}${campoFoto('Foto del tablero (recomendada)')}
     <button class="big-btn" data-ch="abrirTurno">Iniciar turno</button><p class="small muted">Se guarda la hora y, durante el turno, la app comparte la ubicación del vehículo.</p>`;
   } else if (p === 'tFin' && tu) {
     h = `${back}<h3>Cerrar turno</h3><div class="vcard small">Inicio ${fHora(tu.inicio)} · odómetro ${ODO(tu.odo_ini)}</div>
@@ -264,6 +273,20 @@ function renderChofer() {
     <label class="field"><span>Importe ($)</span><input id="cimp" type="number" inputmode="decimal" step="0.01" min="0" value="${tv('cimp')}"></label>
     <label class="field"><span>Kilometraje del tablero</span><input id="codo" type="number" inputmode="numeric" min="0" value="${tv('codo')}"></label>
     ${campoFoto('Foto del ticket (obligatoria)')}<button class="big-btn" data-ch="guardarComb" ${A.tmp.foto ? '' : 'disabled'}>Guardar carga</button>`;
+  } else if (p === 'uIni' && !tu && !E.uso) {
+    const u = ultimoReg(E);
+    h = `${back}<h3>Uso fuera de turno</h3><p class="small muted" style="margin-top:-4px">Registrá cuando usás el vehículo sin turno abierto. Así esos km quedan justificados.</p>
+    <p class="small muted" style="margin:10px 0 0">¿Para qué lo usás?</p>${USO_MOTIVOS.map(([k, l]) => `<button class="opt" data-um="${k}" aria-pressed="${A.tmp.um === k}"><span>${l}</span></button>`).join('')}
+    <label class="field"><span>Detalle ${A.tmp.um === 'otro' ? '(obligatorio)' : '(opcional)'}</span><input id="udet" maxlength="300" value="${tv('udet')}" placeholder="Ej.: cambio de aceite en Lubricentro Centro"></label>
+    <label class="field"><span>Kilometraje del tablero ahora</span><input class="odoin" id="uodo" type="number" inputmode="numeric" placeholder="${u ? u.odo : ''}" value="${tv('uodo')}"></label>
+    ${u ? `<p class="small muted" style="margin-top:-6px">${u.txt[0].toUpperCase() + u.txt.slice(1)}: ${nf(u.odo)} km (${fFecha(u.hora)} ${fHora(u.hora)})</p>` : ''}
+    ${campoFoto('Foto del tablero (recomendada)', 0, 'fuso')}
+    <button class="big-btn" data-ch="iniciarUso" ${A.tmp.um ? '' : 'disabled'}>Empezar</button><p class="small muted">Se guarda la hora y la app comparte la ubicación hasta que lo termines.</p>`;
+  } else if (p === 'uFin' && E.uso) {
+    const us = E.uso;
+    h = `${back}<h3>Terminar uso fuera de turno</h3><div class="vcard small">${esc(usoMotivo(us.motivo))} · desde las ${fHora(us.inicio)} · odómetro ${ODO(us.odo_ini)}</div>
+    <label class="field"><span>Kilometraje del tablero ahora</span><input class="odoin" id="uodo" type="number" inputmode="numeric" value="${tv('uodo')}"></label><div id="ukm" class="small muted"></div>
+    ${campoFoto('Foto del tablero (recomendada)', 0, 'fuso')}<button class="big-btn" data-ch="terminarUso">Terminar</button>`;
   } else if (p === 'nov') {
     const em = A.tmp.emer === true, tel = telEmergencia(), fts = ['fn1', 'fn2', 'fn3'], nf_ = fts.findIndex(k => !A.tmp[k]);
     h = `${back}<h3>Novedad o emergencia</h3><p class="small muted" style="margin-top:-4px">Dejá registrado cualquier percance de la jornada. Queda como antecedente y le llega a administración.</p>
@@ -296,6 +319,28 @@ const accChofer = {
     A.pant = 'tIni'; renderChofer(); window.scrollTo(0, 0);
   },
   nov: () => irA('nov'),
+  uIni: () => irA('uIni'), uFin: () => irA('uFin'),
+  iniciarUso: () => ocupado(async () => {
+    guardarCampos(); const o = parseInt(A.tmp.uodo, 10), u = ultimoReg(A.est), det = (A.tmp.udet || '').trim();
+    if (!A.tmp.um) throw new Error('Elegí para qué usás el vehículo.');
+    if (A.tmp.um === 'otro' && !det) { $('#udet') && $('#udet').focus(); throw new Error('Contá el motivo en el detalle.'); }
+    if (!(o >= 0)) { $('#uodo') && $('#uodo').focus(); throw new Error('Ingresá el kilometraje del tablero.'); }
+    if (u && o < u.odo) throw new Error(`El kilometraje no puede ser menor al último registrado (${nf(u.odo)}).`);
+    if (u && o - u.odo > 300 && A.tmp.okGapU !== o) { A.tmp.okGapU = o; throw new Error(`Son ${nf(o - u.odo)} km más que el último registro (${nf(u.odo)}). Revisá el número; si está bien, tocá "Empezar" otra vez.`); }
+    const g = await ubicAhora(), foto = await subirTmpFoto('fuera-inicio', 'fuso');
+    await A.db.iniciarUso({ vehiculo_id: A.vid, chofer_id: A.perfil.id, odo_ini: o, motivo: A.tmp.um, detalle: det, fotos: foto ? [foto] : [], lat_ini: g && g.lat, lng_ini: g && g.lng });
+    await iniciarUbicacion();
+    okChofer('Uso fuera de turno iniciado', usoMotivo(A.tmp.um) + ' · ' + fHora(new Date()) + ' · ' + nf(o) + ' km');
+  }, 'Guardando…'),
+  terminarUso: () => ocupado(async () => {
+    const us = A.est.uso, o = parseInt($('#uodo').value, 10);
+    if (!(o >= us.odo_ini)) throw new Error(`El kilometraje tiene que ser igual o mayor a ${nf(us.odo_ini)}.`);
+    if (o - us.odo_ini > 500 && A.tmp.okUsoKm !== o) { A.tmp.okUsoKm = o; throw new Error(`Son ${nf(o - us.odo_ini)} km. Revisá el número; si está bien, tocá "Terminar" otra vez.`); }
+    const g = await ubicAhora(), foto = await subirTmpFoto('fuera-fin', 'fuso');
+    await A.db.terminarUso(us.id, { fin: new Date().toISOString(), odo_fin: o, lat_fin: g && g.lat, lng_fin: g && g.lng, fotos: [...(us.fotos || []), ...(foto ? [foto] : [])] });
+    detenerUbicacion();
+    okChofer('Uso fuera de turno terminado', `${fHora(us.inicio)} a ${fHora(new Date())} · ${nf(o - us.odo_ini)} km`);
+  }),
   guardarNov: () => ocupado(async () => {
     guardarCampos(); const desc = (A.tmp.ndesc || '').trim(), odo = parseInt(A.tmp.nodo, 10), em = A.tmp.emer === true;
     if (!A.tmp.nt) throw new Error('Elegí qué pasó.');
@@ -308,10 +353,10 @@ const accChofer = {
   }, 'Enviando…'),
   tIni: () => irA('check'), tFin: () => irA('tFin'), nuevo: () => irA('nuevo'), fin: () => irA('fin'), comb: () => irA('comb'), marca: () => irA('marca'),
   abrirTurno: () => ocupado(async () => {
-    const o = parseInt($('#odo').value, 10), u = A.est.cierre;
+    const o = parseInt($('#odo').value, 10), u = ultimoReg(A.est);
     if (!(o >= 0)) throw new Error('Ingresá el kilometraje del tablero.');
-    if (u && o < u.odo_fin) throw new Error(`El kilometraje no puede ser menor al del último cierre (${nf(u.odo_fin)}).`);
-    if (u && o - u.odo_fin > 300 && A.tmp.okGap !== o) { A.tmp.okGap = o; throw new Error(`Son ${nf(o - u.odo_fin)} km más que en el último cierre (${nf(u.odo_fin)}). Revisá el número; si está bien, tocá "Iniciar turno" otra vez.`); }
+    if (u && o < u.odo) throw new Error(`El kilometraje no puede ser menor al ${u.txt} (${nf(u.odo)}).`);
+    if (u && o - u.odo > 300 && A.tmp.okGap !== o) { A.tmp.okGap = o; throw new Error(`Son ${nf(o - u.odo)} km más que en el ${u.txt} (${nf(u.odo)}). Revisá el número; si está bien, tocá "Iniciar turno" otra vez.`); }
     if (!A.tmp.items || CHECK_ITEMS.some(([k]) => typeof A.tmp.items[k] !== 'boolean')) { A.pant = 'check'; renderChofer(); throw new Error('Primero completá el check pre-uso.'); }
     const g = await ubicAhora(), foto = await subirTmpFoto('tablero-inicio'), fotoCheck = await subirTmpFoto('check', 'fotoCheck');
     const check = { turno_laboral: A.tmp.tlab || '', km_service: A.tmp.ksv || '', km_proximo_service: A.tmp.kps || '', observaciones: (A.tmp.obs || '').trim(), items: A.tmp.items, foto: fotoCheck || '' };
@@ -352,6 +397,8 @@ document.addEventListener('click', e => {
   const c = e.target.closest('[data-cerrar]'); if (c) { cerrarModal(); return; }
   const ck = e.target.closest('[data-ck]');
   if (ck && $('#pbody')) { e.preventDefault(); (A.tmp.items = A.tmp.items || {})[ck.dataset.ck] = ck.dataset.v === '1'; ck.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === ck))); return; }
+  const um = e.target.closest('[data-um]');
+  if (um && $('#pbody') && A.pant === 'uIni') { e.preventDefault(); guardarCampos(); A.tmp.um = um.dataset.um; renderChofer(); return; }
   const nt = e.target.closest('[data-nt],[data-ne]');
   if (nt && $('#pbody') && A.pant === 'nov') { e.preventDefault(); guardarCampos(); if (nt.dataset.nt) A.tmp.nt = nt.dataset.nt; else A.tmp.emer = nt.dataset.ne === '1'; renderChofer(); return; }
   const b = e.target.closest('[data-ch],[data-rec],[data-marca]');
@@ -365,7 +412,10 @@ document.addEventListener('click', e => {
   }
   const f = accChofer[b.dataset.ch]; if (f) f({ ...b.dataset });
 });
-document.addEventListener('input', e => { if (e.target.id === 'odo' && A.pant === 'tFin') prevKm(); });
+document.addEventListener('input', e => {
+  if (e.target.id === 'odo' && A.pant === 'tFin') prevKm();
+  if (e.target.id === 'uodo' && A.pant === 'uFin' && A.est.uso) { const k = parseInt(e.target.value, 10) - A.est.uso.odo_ini, el = $('#ukm'); if (el) el.textContent = k >= 0 ? `Recorriste ${nf(k)} km fuera de turno.` : ''; }
+});
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.type === 'file' && t.dataset.key && t.files && t.files[0]) {

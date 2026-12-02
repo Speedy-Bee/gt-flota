@@ -107,9 +107,9 @@ async function pdfGeneral(o) {
     let D;
     if (A.desde && d.getTime() === A.desde.getTime() && h.getTime() === A.hasta.getTime()) D = A.per;
     else D = prep(await A.db.periodo(d.toISOString(), h.toISOString()));
-    if (o.veh) { const f = x => x.vehiculo_id === o.veh; D = prep({ turnos: D.turnos.filter(f), vales: D.vales.filter(f), marcas: D.marcas.filter(f), cargas: D.cargas.filter(f), checks: (D.checks || []).filter(f), novedades: (D.novedades || []).filter(f), revisadas: D.revisadas }); }
+    if (o.veh) { const f = x => x.vehiculo_id === o.veh; D = prep({ turnos: D.turnos.filter(f), vales: D.vales.filter(f), marcas: D.marcas.filter(f), cargas: D.cargas.filter(f), checks: (D.checks || []).filter(f), novedades: (D.novedades || []).filter(f), usos: (D.usos || []).filter(f), revisadas: D.revisadas }); }
     const enRango = x => { const t = new Date(x); return t >= d && t < h; };
-    D = prep({ ...D, turnos: D.turnos.filter(t => enRango(t.inicio)), vales: D.vales.filter(v => enRango(v.inicio)), checks: (D.checks || []).filter(c => enRango(c.hora)), novedades: (D.novedades || []).filter(n => enRango(n.hora)) });
+    D = prep({ ...D, turnos: D.turnos.filter(t => enRango(t.inicio)), vales: D.vales.filter(v => enRango(v.inicio)), checks: (D.checks || []).filter(c => enRango(c.hora)), novedades: (D.novedades || []).filter(n => enRango(n.hora)), usos: (D.usos || []).filter(u => enRango(u.inicio)) });
     const st = Object.values(stats(D)).filter(x => !o.veh || x.v.id === o.veh), sec = o.sec;
     const per = fFechaL(d) + ' al ' + fFechaL(new Date(h - 864e5)), vtxt = o.veh ? V(o.veh).patente + ' · ' + V(o.veh).chofer_nombre : 'Toda la flota';
     const doc = nuevoDoc(); let y = encabezado(doc, 'Informe general', per + ' · ' + vtxt);
@@ -139,6 +139,13 @@ async function pdfGeneral(o) {
       const nv = D.novedades.slice().sort((a, b) => a.hora.localeCompare(b.hora)), ne = nv.filter(n => n.emergencia).length;
       y = seccion(doc, y, `Novedades y emergencias (${nv.length}${ne ? ', ' + ne + ' emergencia' + (ne > 1 ? 's' : '') : ''})`);
       y = nv.length ? tabla(doc, y, ['Fecha', 'Patente', 'Chofer', 'Qué pasó', 'Detalle', 'Estado'], nv.map(n => [fFecha(n.hora) + ' ' + fHora(n.hora), V(n.vehiculo_id).patente, CH(n), (n.emergencia ? 'EMERGENCIA: ' : '') + novTipo(n.tipo), n.descripcion + ((n.fotos || []).length ? ` (${n.fotos.length} foto${n.fotos.length > 1 ? 's' : ''})` : '') + (n.nota_admin ? '\nAdministración: ' + n.nota_admin : ''), n.revisada ? 'Revisada' : 'Sin revisar']), { columnStyles: { 0: { cellWidth: 22 }, 1: { cellWidth: 20 }, 2: { cellWidth: 28 }, 3: { cellWidth: 34, fontStyle: 'bold' }, 5: { cellWidth: 20 } } }) : (doc.setFont('helvetica', 'normal'), doc.setFontSize(9), doc.text(pt('No se registraron novedades en el período.'), 14, y + 4), y + 12);
+    }
+    if (sec.fuera) {
+      const gs = D.turnos.filter(t => t.gap > 0).sort((a, b) => a.inicio.localeCompare(b.inicio)), tg = gs.reduce((a, t) => a + t.gap, 0), ts = gs.reduce((a, t) => a + ((D.gdec[t.id] || {}).sin ?? t.gap), 0);
+      y = seccion(doc, y, `Fuera de turno (${nf(tg)} km detectados, ${nf(tg - ts)} declarados, ${nf(ts)} sin justificar)`);
+      y = gs.length ? tabla(doc, y, ['Turno siguiente', 'Patente', 'Chofer', 'Odómetro', 'Km', 'Declarado por el chofer', 'Sin justificar'], gs.map(t => { const g = D.gdec[t.id] || { km: 0, sin: t.gap, usos: [] }; return [fFecha(t.inicio) + ' ' + fHora(t.inicio), V(t.vehiculo_id).patente, CH(t), nf(t.odo_ini - t.gap) + ' > ' + nf(t.odo_ini), nf(t.gap), g.usos.map(u => usoMotivo(u.motivo) + ' (' + nf(u.odo_fin - u.odo_ini) + ' km)').join(', ') || '-', g.sin <= 2 ? 'Justificado' : nf(g.sin) + ' km']; }), { columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: 20 }, 3: { halign: 'right' }, 4: { halign: 'right' } } }) : (doc.setFont('helvetica', 'normal'), doc.setFontSize(9), doc.text(pt('No hubo km fuera de turno en el período.'), 14, y + 4), y + 12);
+      const us = D.usos.slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
+      if (us.length) { y = seccion(doc, y, `Usos fuera de turno declarados (${us.length})`); y = tabla(doc, y, ['Fecha', 'Patente', 'Chofer', 'Motivo', 'Horario', 'Odómetro', 'Km'], us.map(u => [fFecha(u.inicio), V(u.vehiculo_id).patente, CH(u), usoMotivo(u.motivo) + (u.detalle ? ' - ' + u.detalle : ''), fHora(u.inicio) + ' a ' + (u.fin ? fHora(u.fin) : 'en curso'), nf(u.odo_ini) + ' > ' + (u.odo_fin != null ? nf(u.odo_fin) : '...'), u.odo_fin != null ? nf(u.odo_fin - u.odo_ini) : '']), { columnStyles: numCols([5, 6]) }); }
     }
     if (sec.km) {
       y = seccion(doc, y, 'Km por vehículo');
