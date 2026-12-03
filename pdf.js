@@ -98,6 +98,36 @@ async function pdfVale(v) {
   finally { cargando(false); }
 }
 
+/* ---------- registro de capacitación (ISO 9001) ---------- */
+async function pdfCharla(c) {
+  if (!c) return; cargando(true, 'Armando el registro de capacitación…');
+  try {
+    const as = (A.per.axc[c.id] || []).slice().sort((a, b) => (a.chofer_nombre || '').localeCompare(b.chofer_nombre || '')), cv = convocadosDe(c), aus = cv.filter(v => !as.some(a => a.vehiculo_id === v.id));
+    const doc = nuevoDoc(); let y = encabezado(doc, 'Registro de capacitación', `${CH_TIPOS[c.tipo] || 'Charla'} N° ${c.numero}`);
+    y = seccion(doc, y, 'Datos de la actividad');
+    const fin = new Date(new Date(c.fecha).getTime() + c.duracion_min * 6e4);
+    doc.autoTable({ ...tablaBase, startY: y, theme: 'grid', body: [['Tipo', CH_TIPOS[c.tipo] || c.tipo], ['Tema', c.tema], ['Fecha', fFechaL(c.fecha)], ['Horario', `${fHora(c.fecha)} a ${fHora(fin)} (${c.duracion_min} min)`], ['Lugar', c.lugar || '-'], ['A cargo de', c.disertante || '-'], ['Temario', c.descripcion || '-'], ['Convocados', `${c.convocados ? 'Choferes seleccionados' : 'Todos los choferes'} (${cv.length})`], ['Asistencia', `${as.length} de ${cv.length} (${cv.length ? Math.round(as.length / cv.length * 100) : 0} %)`], ['Estado', (CH_EST[c.estado] || [''])[0]]].map(r => r.map(pt)), columnStyles: { 0: { fontStyle: 'bold', cellWidth: 40, fillColor: [246, 247, 249] } }, styles: { ...tablaBase.styles, fontSize: 9.5, cellPadding: 2.2 } });
+    y = doc.lastAutoTable.finalY + 6;
+    y = seccion(doc, y, `Asistentes (${as.length})`);
+    y = tabla(doc, y, ['N°', 'Chofer', 'Patente', 'Hora de registro', 'Registro', 'Observaciones'], as.map((a, i) => [i + 1, a.chofer_nombre || V(a.vehiculo_id).chofer_nombre, V(a.vehiculo_id).patente, fFecha(a.hora) + ' ' + fHora(a.hora), a.origen === 'admin' ? 'Cargada por administración' : 'App, con foto' + (a.lat ? ' y ubicación' : ''), a.observaciones || '']), { columnStyles: numCols([0]) });
+    if (aus.length) { y = seccion(doc, y, `Convocados sin registro (${aus.length})`); y = tabla(doc, y, ['Chofer', 'Patente'], aus.map(v => [v.chofer_nombre, v.patente])); }
+    // fotos: del evento y de los asistentes (miniaturas)
+    const fotos = [...(c.fotos || []).map((p, i) => [p, 'Evento ' + (i + 1)]), ...as.filter(a => a.foto).map(a => [a.foto, a.chofer_nombre || ''])].slice(0, 24);
+    const imgs = []; for (const [p, t] of fotos) { try { const im = await imgData(await A.db.fotoURL(p)); if (im) imgs.push([im, t]); } catch (e) { console.warn(e); } }
+    if (imgs.length) {
+      const H = doc.internal.pageSize.getHeight(); if (y + 50 > H - 20) { doc.addPage(); y = 18; }
+      y = seccion(doc, y, 'Registro fotográfico'); const W = 42, G = 4; let x = 14;
+      for (const [im, t] of imgs) { const h = Math.min(42, W * im.h / im.w); if (x + W > 196) { x = 14; y += 50; } if (y + h + 8 > H - 20) { doc.addPage(); y = 18; x = 14; } doc.addImage(im.d, 'JPEG', x, y + 1, W, h); doc.setFontSize(7); doc.setTextColor(...GRIS); doc.text(pt(t).slice(0, 30), x, y + h + 4); doc.setTextColor(20, 20, 20); x += W + G; }
+      y += 52;
+    }
+    const H = doc.internal.pageSize.getHeight(); if (y + 30 > H - 16) { doc.addPage(); y = 30; } else y += 12;
+    doc.setDrawColor(120); doc.setLineWidth(.3); doc.line(20, y + 12, 90, y + 12); doc.line(120, y + 12, 190, y + 12); doc.setFontSize(8.5); doc.setTextColor(...GRIS);
+    doc.text(pt('Firma y aclaración de quien dictó la actividad'), 20, y + 17); doc.text(pt('Firma y aclaración del responsable'), 120, y + 17); doc.setTextColor(20, 20, 20);
+    guardarPDF(doc, `registro-capacitacion-${c.numero}-${fFecha(c.fecha).replace(/\//g, '-')}.pdf`);
+  } catch (e) { console.error(e); toast('No se pudo generar el PDF: ' + traducirError(e), 6000); }
+  finally { cargando(false); }
+}
+
 /* ---------- informe general ---------- */
 async function pdfGeneral(o) {
   if (!o.desde || !o.hasta || o.hasta < o.desde) { toast('Revisá las fechas del informe.'); return; }
@@ -109,7 +139,7 @@ async function pdfGeneral(o) {
     else D = prep(await A.db.periodo(d.toISOString(), h.toISOString()));
     if (o.veh) { const f = x => x.vehiculo_id === o.veh; D = prep({ turnos: D.turnos.filter(f), vales: D.vales.filter(f), marcas: D.marcas.filter(f), cargas: D.cargas.filter(f), checks: (D.checks || []).filter(f), novedades: (D.novedades || []).filter(f), usos: (D.usos || []).filter(f), adicionales: (D.adicionales || []).filter(f), revisadas: D.revisadas }); }
     const enRango = x => { const t = new Date(x); return t >= d && t < h; };
-    D = prep({ ...D, turnos: D.turnos.filter(t => enRango(t.inicio)), vales: D.vales.filter(v => enRango(v.inicio)), checks: (D.checks || []).filter(c => enRango(c.hora)), novedades: (D.novedades || []).filter(n => enRango(n.hora)), usos: (D.usos || []).filter(u => enRango(u.inicio)), adicionales: (D.adicionales || []).filter(x => enRango(x.inicio)) });
+    D = prep({ ...D, turnos: D.turnos.filter(t => enRango(t.inicio)), vales: D.vales.filter(v => enRango(v.inicio)), checks: (D.checks || []).filter(c => enRango(c.hora)), novedades: (D.novedades || []).filter(n => enRango(n.hora)), usos: (D.usos || []).filter(u => enRango(u.inicio)), adicionales: (D.adicionales || []).filter(x => enRango(x.inicio)), charlas: (D.charlas || []).filter(c => enRango(c.fecha)) });
     const st = Object.values(stats(D)).filter(x => !o.veh || x.v.id === o.veh), sec = o.sec;
     const per = fFechaL(d) + ' al ' + fFechaL(new Date(h - 864e5)), vtxt = o.veh ? V(o.veh).patente + ' · ' + V(o.veh).chofer_nombre : 'Toda la flota';
     const doc = nuevoDoc(); let y = encabezado(doc, 'Informe general', per + ' · ' + vtxt);
@@ -146,6 +176,12 @@ async function pdfGeneral(o) {
       y = gs.length ? tabla(doc, y, ['Turno siguiente', 'Patente', 'Chofer', 'Odómetro', 'Km', 'Declarado por el chofer', 'Sin justificar'], gs.map(t => { const g = D.gdec[t.id] || { km: 0, sin: t.gap, usos: [] }; return [fFecha(t.inicio) + ' ' + fHora(t.inicio), V(t.vehiculo_id).patente, CH(t), nf(t.odo_ini - t.gap) + ' > ' + nf(t.odo_ini), nf(t.gap), g.usos.map(u => usoMotivo(u.motivo) + ' (' + nf(u.odo_fin - u.odo_ini) + ' km)').join(', ') || '-', g.sin <= 2 ? 'Justificado' : nf(g.sin) + ' km']; }), { columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: 20 }, 3: { halign: 'right' }, 4: { halign: 'right' } } }) : (doc.setFont('helvetica', 'normal'), doc.setFontSize(9), doc.text(pt('No hubo km fuera de turno en el período.'), 14, y + 4), y + 12);
       const us = D.usos.slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
       if (us.length) { y = seccion(doc, y, `Usos fuera de turno declarados (${us.length})`); y = tabla(doc, y, ['Fecha', 'Patente', 'Chofer', 'Motivo', 'Horario', 'Odómetro', 'Km'], us.map(u => [fFecha(u.inicio), V(u.vehiculo_id).patente, CH(u), usoMotivo(u.motivo) + (u.detalle ? ' - ' + u.detalle : ''), fHora(u.inicio) + ' a ' + (u.fin ? fHora(u.fin) : 'en curso'), nf(u.odo_ini) + ' > ' + (u.odo_fin != null ? nf(u.odo_fin) : '...'), u.odo_fin != null ? nf(u.odo_fin - u.odo_ini) : '']), { columnStyles: numCols([5, 6]) }); }
+    }
+    if (sec.cha) {
+      const cs = D.charlas.filter(c => c.estado !== 'cancelada').sort((a, b) => a.fecha.localeCompare(b.fecha));
+      y = seccion(doc, y, `Charlas de seguridad y capacitaciones (${cs.length})`);
+      y = cs.length ? tabla(doc, y, ['N°', 'Fecha', 'Tema', 'A cargo de', 'Asistencia', 'Estado'], cs.map(c => { const n = (A.per.axc[c.id] || []).length, cv = convocadosDe(c).length; return [c.numero, fFecha(c.fecha) + ' ' + fHora(c.fecha), (CH_TIPOS[c.tipo] || '') + ': ' + c.tema, c.disertante || '-', `${n} de ${cv} (${cv ? Math.round(n / cv * 100) : 0} %)`, (CH_EST[c.estado] || [''])[0]]; }), { columnStyles: numCols([0]) })
+        : (doc.setFont('helvetica', 'normal'), doc.setFontSize(9), doc.text(pt('No hubo charlas en el período.'), 14, y + 4), y + 12);
     }
     if (sec.adic) {
       const ad = D.adicionales.slice().sort((a, b) => a.inicio.localeCompare(b.inicio)), kt = ad.reduce((a, x) => a + kmAd(x), 0);

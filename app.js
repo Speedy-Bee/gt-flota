@@ -22,6 +22,24 @@ const USO_MOTIVOS = [['taller', 'Llevar al taller o al service'], ['lavado', 'La
 const usoMotivo = k => (USO_MOTIVOS.find(t => t[0] === k) || [k, 'Uso fuera de turno'])[1];
 // Último odómetro conocido: cierre de turno o fin de un uso fuera de turno
 function ultimoReg(E) { const c = E.cierre, u = E.ultimoUso; if (u && (!c || u.odo_fin >= c.odo_fin)) return { odo: u.odo_fin, hora: u.fin, txt: 'fin del uso fuera de turno' }; return c ? { odo: c.odo_fin, hora: c.fin, txt: 'último cierre de turno' } : null; }
+// ---- Charlas de seguridad ----
+const CH_TIPOS = { charla: 'Charla de seguridad', capacitacion: 'Capacitación', simulacro: 'Simulacro', evento: 'Evento' };
+// abierta: se puede registrar (desde 1 h antes hasta 6 h después de terminar) · proxima · cerrada · asistio
+function estadoCharla(c) {
+  const a = ((A.mc && A.mc.asistencias) || []).find(x => x.charla_id === c.id); if (a) return { e: 'asistio', a };
+  const ini = new Date(c.fecha).getTime(), ah = Date.now();
+  if (ah < ini - 36e5) return { e: 'proxima' };
+  if (ah > ini + c.duracion_min * 6e4 + 6 * 36e5) return { e: 'cerrada' };
+  return { e: 'abierta' };
+}
+const cuandoCharla = c => `${diaKey(c.fecha) === diaKey(new Date()) ? 'Hoy' : fFechaL(c.fecha)} · ${fHora(c.fecha)} hs · ${c.duracion_min} min`;
+function tarjetaCharla(c, conBoton) {
+  const st = estadoCharla(c);
+  const tag = st.e === 'asistio' ? `<span class="tag ok">Asististe · ${fHora(st.a.hora)}</span>` : st.e === 'abierta' ? '<span class="tag w">Registrá tu asistencia</span>' : st.e === 'proxima' ? '<span class="tag b">Próxima</span>' : '<span class="tag">Sin registro</span>';
+  return `<div class="vcard charla ${st.e}"><div class="small muted">${esc(CH_TIPOS[c.tipo] || 'Charla')} N° ${c.numero} ${tag}</div><strong style="font-size:18px">${esc(c.tema)}</strong>
+    <div class="small">${cuandoCharla(c)}${c.lugar ? ' · ' + esc(c.lugar) : ''}</div>${c.disertante ? `<div class="small muted">A cargo de ${esc(c.disertante)}</div>` : ''}${c.descripcion ? `<div class="small" style="margin-top:4px">${esc(c.descripcion)}</div>` : ''}
+    ${conBoton && st.e === 'abierta' ? `<button class="big-btn" data-ch="asis" data-cid="${c.id}" style="margin-top:10px">Registrar mi asistencia</button>` : ''}</div>`;
+}
 const TURNOS_LAB = ['05 a 13 hs', '13 a 21 hs', '14 a 22 hs', '07:30 a 16:30 hs', '05 a 09 hs y 17 a 21 hs (turno cortado)', 'Otro (aclarar en observaciones)'];
 const recNombre = r => !r ? '' : r.tipo === 'km' ? `${r.origen} → ${r.destino}` : (CORTO[r.tipo] || r.origen + ' ' + r.destino);
 const hace = d => { const s = (Date.now() - new Date(d)) / 1000; if (s < 60) return 'hace ' + Math.max(1, Math.round(s)) + ' s'; if (s < 3600) return 'hace ' + Math.round(s / 60) + ' min'; if (s < 86400) return 'hace ' + Math.round(s / 3600) + ' h'; return fFecha(d) + ' ' + fHora(d); };
@@ -193,6 +211,7 @@ async function iniciarChofer() {
   clearInterval(A.chTimer); A.chTimer = setInterval(() => { if (A.pant === 'home' && $('#pbody')) renderChofer(); }, 30000);
 }
 async function recargarChofer() {
+  A.db.misCharlas(A.vid).then(m => { A.mc = m; if (['home', 'charlas'].includes(A.pant)) renderChofer(); }).catch(e => console.warn(e));
   try { A.est = await A.db.miEstado(A.vid); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [], novedades: [], usos: [], adicionales: [] } }; }
   renderChofer();
 }
@@ -213,16 +232,20 @@ function renderChofer() {
       ...E.hoy.marcas.map(x => [x.hora, `${fHora(x.hora)} ${esc(x.tipo)}${SV(x.servicio_id) ? ' · ' + esc(SV(x.servicio_id).empresa) : ''}`, '<span class="tag ok">Registrado</span>']),
       ...E.hoy.cargas.map(x => [x.hora, `${fHora(x.hora)} Combustible ${nf(x.litros, 1)} L`, x.foto ? '<span class="tag ok">Con ticket</span>' : '<span class="tag w">Sin ticket</span>']),
       ...(E.hoy.adicionales || []).map(x => [x.inicio, `${fHora(x.inicio)} Viaje adicional N° ${x.numero}: ${esc(x.cliente)}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
+      ...(((A.mc && A.mc.asistencias) || []).filter(a => diaKey(a.hora) === diaKey(new Date())).map(a => { const c = ((A.mc && A.mc.charlas) || []).find(x => x.id === a.charla_id); return [a.hora, `${fHora(a.hora)} Charla: ${esc(c ? c.tema : '')}`, '<span class="tag ok">Asistencia registrada</span>']; })),
       ...(E.hoy.usos || []).map(x => [x.inicio, `${fHora(x.inicio)} Fuera de turno: ${esc(usoMotivo(x.motivo))}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
       ...(E.hoy.novedades || []).map(x => [x.hora, `${fHora(x.hora)} ${esc(novTipo(x.tipo))}`, x.revisada ? '<span class="tag ok">Vista por administración</span>' : x.emergencia ? '<span class="tag w">Emergencia enviada</span>' : '<span class="tag b">Enviada</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
     h = `<p style="margin:0 0 6px">Hola, <strong>${esc((v.chofer_nombre || A.perfil.nombre || '').split(' ')[0] || 'chofer')}</strong></p>
     <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(v.patente, true)}<div><strong>${esc(v.modelo)}</strong><div class="small muted">${v.tipo} · ${v.combustible}</div></div></div>`;
+    const chs = (A.mc && A.mc.charlas) || [], abierta = chs.find(c => estadoCharla(c).e === 'abierta'), prox = chs.find(c => estadoCharla(c).e === 'proxima');
+    if (abierta) h += tarjetaCharla(abierta, true);
+    else if (prox && new Date(prox.fecha) - Date.now() < 15 * 864e5) h += `<div class="vcard charla-aviso small"><strong>Próxima ${esc((CH_TIPOS[prox.tipo] || 'charla').toLowerCase())}:</strong> ${esc(prox.tema)}<br>${cuandoCharla(prox)}${prox.lugar ? ' · ' + esc(prox.lugar) : ''}</div>`;
     if (!tu) {
       const us = E.uso;
       h += us ? `<div class="vcard on live fuera"><div class="small muted">Uso fuera de turno desde las ${fHora(us.inicio)}${diaKey(us.inicio) !== diaKey(new Date()) ? ' del ' + fFecha(us.inicio) : ''}</div><strong style="font-size:19px">${esc(usoMotivo(us.motivo))}</strong>${us.detalle ? `<div class="small">${esc(us.detalle)}</div>` : ''}<div>Odómetro al empezar ${ODO(us.odo_ini)}</div><div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div><button class="big-btn" data-ch="uFin">Terminar uso fuera de turno</button></div>
         <button class="big-btn alt" disabled>Iniciar turno</button><p class="small muted">Para iniciar el turno, primero terminá el uso fuera de turno.</p>`
         : `<div class="vcard small muted">No tenés un turno abierto.</div><button class="big-btn" data-ch="check">Iniciar turno</button><button class="big-btn alt fuera" data-ch="uIni">Uso fuera de turno</button><p class="small muted" style="margin-top:-4px">Si movés el vehículo sin turno (taller, lavado, traslado), registralo acá.</p>`;
-      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>`;
+      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${botonCharlas()}`;
     } else {
       const nv = E.hoy.vales.filter(x => x.turno_id === tu.id).length;
       h += `<div class="vcard on"><div class="small muted">Turno abierto ${diaKey(tu.inicio) !== diaKey(new Date()) ? 'el ' + fFecha(tu.inicio) + ' ' : ''}desde las ${fHora(tu.inicio)}</div><div>Odómetro al iniciar ${ODO(tu.odo_ini)}</div>${auto ? `<div class="small">${nv} viaje${nv === 1 ? '' : 's'} cargado${nv === 1 ? '' : 's'} hoy</div>` : ''}<div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div></div>`;
@@ -232,7 +255,7 @@ function renderChofer() {
       if (!ad && auto) h += cu ? `<div class="vcard on live"><div class="small muted">Viaje en curso desde las ${fHora(cu.inicio)}</div><strong style="font-size:19px">${esc(cu.descripcion)}</strong><div class="small">${cu.pasajeros.length} pasajero${cu.pasajeros.length === 1 ? '' : 's'} · ${nf(cu.km)} km</div><button class="big-btn" data-ch="fin">Finalizar viaje</button></div>` : `<button class="big-btn" data-ch="nuevo">Iniciar viaje</button>`;
       else if (!ad) h += `<button class="big-btn" data-ch="marca">Marcar servicio</button>`;
       if (!ad) h += `<button class="big-btn alt adic" data-ch="aIni" ${cu ? 'disabled' : ''}>Viaje adicional</button><p class="small muted" style="margin-top:-4px">${cu ? 'Para empezar un viaje adicional, primero finalizá el viaje en curso.' : 'Viaje para otro cliente (no Arauco): empresa, escuela, hotel o particular.'}</p>`;
-      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu || ad ? 'disabled' : ''}>Cerrar turno</button>${cu || ad ? `<p class="small muted">Para cerrar el turno, primero finalizá el ${ad ? 'viaje adicional' : 'viaje'} en curso.</p>` : ''}<button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>`;
+      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu || ad ? 'disabled' : ''}>Cerrar turno</button>${cu || ad ? `<p class="small muted">Para cerrar el turno, primero finalizá el ${ad ? 'viaje adicional' : 'viaje'} en curso.</p>` : ''}<button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${botonCharlas()}`;
     }
     h += `<h3 style="margin-top:18px">Hoy</h3>${it.map(i => `<div class="opt"><span>${i[1]}</span>${i[2]}</div>`).join('') || '<p class="muted small">Todavía no registraste nada hoy.</p>'}
       <p class="small muted" style="margin-top:24px">${esc(v.chofer_nombre)} · GT Flota ${VERSION}${A.db.demo ? ' · modo demo' : ''}</p>`;
@@ -280,6 +303,16 @@ function renderChofer() {
     <div id="ctot" class="stamp" ${totalComb() ? '' : 'hidden'}>${totalComb()}</div>
     <label class="field"><span>Kilometraje del tablero</span><input id="codo" type="number" inputmode="numeric" min="0" value="${tv('codo')}"></label>
     ${campoFoto('Foto del ticket (obligatoria)')}<button class="big-btn" data-ch="guardarComb" ${A.tmp.foto ? '' : 'disabled'}>Guardar carga</button>`;
+  } else if (p === 'charlas') {
+    const chs = (A.mc && A.mc.charlas) || [], act = chs.filter(c => ['abierta', 'proxima'].includes(estadoCharla(c).e)), pas = chs.filter(c => !['abierta', 'proxima'].includes(estadoCharla(c).e)).reverse();
+    h = `${back}<h3>Charlas de seguridad</h3><p class="small muted" style="margin-top:-4px">Cronograma de charlas y capacitaciones. El día de la charla registrá tu asistencia con una foto.</p>
+    ${!A.mc ? '<p class="small muted">Cargando…</p>' : ''}${act.map(c => tarjetaCharla(c, true)).join('') || (A.mc ? '<div class="vcard small muted">No hay charlas programadas por ahora.</div>' : '')}
+    ${pas.length ? `<h4 style="margin:18px 0 6px">Anteriores</h4>${pas.map(c => tarjetaCharla(c, false)).join('')}` : ''}`;
+  } else if (p === 'asis' && A.mc) {
+    const c = A.mc.charlas.find(x => x.id === A.tmp.cid);
+    h = c ? `${back}<h3>Registrar asistencia</h3>${tarjetaCharla(c, false)}
+    ${campoFoto('Foto en la charla (obligatoria): una selfie en el lugar o una foto de la charla', 1, 'fas')}
+    <button class="big-btn" data-ch="asistir" ${A.tmp.fas ? '' : 'disabled'}>Registrar asistencia</button><p class="small muted">Se guardan la hora y la ubicación. Queda como registro de capacitación.</p>` : `${back}<p>La charla ya no está disponible.</p>`;
   } else if (p === 'aIni' && tu && !E.adicional && !cu) {
     const ult = Math.max(tu.odo_ini, ...(E.hoy.adicionales || []).filter(x => x.turno_id === tu.id && x.odo_fin != null).map(x => x.odo_fin));
     h = `${back}<h3>Viaje adicional</h3><p class="small muted" style="margin-top:-4px">Viaje para otro cliente, fuera de Arauco. Los km salen del odómetro al salir y al llegar.</p>
@@ -330,6 +363,7 @@ function totalComb() { const lt = parseFloat(A.tmp.clt), pl = parseFloat(A.tmp.c
 // Servicios fijos del vehículo, ordenados por el horario que figura en el nombre (ej. "05 hs", "7.30 hs")
 const horaSrv = n => { const m = String(n).match(/(\d{1,2})(?:[.:](\d{2}))?\s*hs/i); return m ? +m[1] * 60 + (+m[2] || 0) : 9999; };
 function misServicios() { return A.cat.servicios.filter(s => s.vehiculo_id === A.vid && s.activo).sort((a, b) => horaSrv(a.empresa) - horaSrv(b.empresa) || a.empresa.localeCompare(b.empresa)); }
+function botonCharlas() { const n = ((A.mc && A.mc.charlas) || []).filter(c => ['proxima', 'abierta'].includes(estadoCharla(c).e)).length; return `<button class="big-btn alt charlas-btn" data-ch="charlas">Charlas de seguridad${n ? ` <span class="cnt">${n}</span>` : ''}</button>`; }
 function prevKm() { const el = $('#kmprev'), tu = A.est.turno; if (!el || !tu) return; const k = parseInt($('#odo').value, 10) - tu.odo_ini; el.textContent = k >= 0 ? `Recorriste ${nf(k)} km en este turno.` : ''; }
 function okChofer(msg, det) { A.tmp = { msg, det: det || 'Hora ' + fHora(new Date()) }; A.pant = 'ok'; recargarChofer(); }
 
@@ -348,6 +382,16 @@ const accChofer = {
   uIni: () => irA('uIni'), uFin: () => irA('uFin'),
   aIni: async () => { irA('aIni'); try { A.clientesAd = await A.db.clientesAdicionales(); if (A.pant === 'aIni') { guardarCampos(); renderChofer(); } } catch (e) { console.warn(e); } },
   aFin: () => irA('aFin'),
+  charlas: () => { irA('charlas'); recargarChofer(); },
+  asis: d => { irA('asis'); A.tmp.cid = d.cid; renderChofer(); },
+  asistir: () => ocupado(async () => {
+    const c = A.mc.charlas.find(x => x.id === A.tmp.cid); if (!c) throw new Error('La charla ya no está disponible.');
+    if (!A.tmp.fas) throw new Error('Sacá una foto en la charla para registrar la asistencia.');
+    const g = await ubicAhora(), foto = await subirTmpFoto('charla', 'fas');
+    await A.db.asistir({ charla_id: c.id, vehiculo_id: A.vid, chofer_id: A.perfil.id, foto, lat: g && g.lat, lng: g && g.lng });
+    A.mc = await A.db.misCharlas(A.vid);
+    okChofer('Asistencia registrada', c.tema + ' · ' + fHora(new Date()));
+  }, 'Registrando…'),
   iniciarAdicional: () => ocupado(async () => {
     guardarCampos(); const tu = A.est.turno, cli = (A.tmp.acli || '').trim(), ori = (A.tmp.aori || '').trim(), des = (A.tmp.ades || '').trim(), o = parseInt(A.tmp.aodo, 10);
     if (!cli) { $('#acli') && $('#acli').focus(); throw new Error('Escribí para qué cliente es el viaje.'); }

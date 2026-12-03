@@ -207,3 +207,13 @@ a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration
 .vcard.srv strong{font-size:17px}
 .srv-btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
 .srv-btns .btn{min-height:50px;font-size:16px}
+/* 1.2.0 · charlas de seguridad */
+.big-btn.alt.charlas-btn{border-color:#5f3dc4;color:light-dark(#4c2fa8,#c3b5f5)}
+.big-btn .cnt{display:inline-grid;place-items:center;min-width:26px;height:26px;border-radius:13px;background:#5f3dc4;color:#fff;font-size:15px;margin-left:8px;padding:0 7px}
+.vcard.charla{border-left:5px solid #5f3dc4}
+.vcard.charla.abierta{border-color:#5f3dc4;background:light-dark(#f3f0ff,#221c3a)}
+.vcard.charla .tag{margin-left:6px}
+.vcard.charla-aviso{border-left:5px solid #5f3dc4}
+.tag.cha{background:#5f3dc4;color:#fff}
+.ch-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 14px;margin-top:6px;max-height:220px;overflow:auto;padding:8px;border:1px solid var(--line,#ddd);border-radius:10px}
+.ch-aus{display:flex;flex-direction:column;gap:6px}.ch-aus>div{display:flex;justify-content:space-between;align-items:center;gap:10px}
