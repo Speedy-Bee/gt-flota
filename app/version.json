@@ -1,0 +1,17 @@
+{
+ "publicado": "2026-12-03 13:35",
+ "apk": {
+  "version": "1.2.4",
+  "codigo": 10204,
+  "url": "https://speedy-bee.github.io/gt-flota/app/GT-Flota-1.2.4.apk",
+  "sha256": "9b7c90c87ea03598dae0ef30fc44dc5cb72223b42a993032a3a814b64217efed",
+  "notas": "Ahora GT Flota se actualiza sola desde la app."
+ },
+ "web": {
+  "version": "1.2.4",
+  "codigoMin": 10204,
+  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.2.4.zip",
+  "sha256": "427eca151601b820c57e5dc1feb6d07fb28c9bc7a0e7abc293101d1156e17c45",
+  "notas": "Ahora GT Flota se actualiza sola desde la app."
+ }
+}
