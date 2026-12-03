@@ -230,3 +230,7 @@ a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration
 .ch .ptop-acts{margin-left:auto;display:flex;gap:8px}
 .ch .ptop #btnRefrescar{background:var(--gt);font-weight:700}
 .ch .ptop #btnRefrescar.girando{opacity:.6}
+/* 1.2.3 · animación de inicio */
+@font-face{font-family:'GT Archivo';src:url(lib/fonts/archivo-black.woff2) format('woff2');font-display:block}
+#intro{position:fixed;inset:0;z-index:9999;background:#0c0e11;cursor:pointer;touch-action:none}
+#intro canvas{display:block}
