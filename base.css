@@ -217,3 +217,12 @@ a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration
 .tag.cha{background:#5f3dc4;color:#fff}
 .ch-lista{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 14px;margin-top:6px;max-height:220px;overflow:auto;padding:8px;border:1px solid var(--line,#ddd);border-radius:10px}
 .ch-aus{display:flex;flex-direction:column;gap:6px}.ch-aus>div{display:flex;justify-content:space-between;align-items:center;gap:10px}
+/* 1.2.1 · elegir recorrido por origen y tramos libres */
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip-o{font:600 15px var(--font,inherit);padding:10px 14px;border-radius:999px;border:1.5px solid var(--line,#d0d4da);background:var(--card,#fff);color:inherit;cursor:pointer}
+.chip-o[aria-pressed=true]{background:#ff6600;border-color:#ff6600;color:#fff}
+.vcard.sel-rec{border-left:5px solid #ff6600}
+.big-btn.alt.libre{border-style:dashed}
+.vcard.srv.libre{border-style:dashed}
+.tag.libre{background:#e8590c;color:#fff}
+.alert.t-tramo{border-left-color:#e8590c}

@@ -108,6 +108,11 @@ class SupaDB {
   async iniciarVale(o) { return this._d(await this.sb.from('vales').insert(o).select().single()); }
   async finalizarVale(id, o) { return this._d(await this.sb.from('vales').update(o).eq('id', id).select().single()); }
   async marcar(o) { return this._d(await this.sb.from('marcas').insert(o).select().single()); }
+  // Recorridos que más usó este vehículo en los últimos 45 días (para mostrarlos primero)
+  async frecuentes(vid) {
+    const d = new Date(Date.now() - 45 * 864e5).toISOString(), r = this._d(await this.sb.from('vales').select('recorrido_id').eq('vehiculo_id', vid).gte('inicio', d).not('recorrido_id', 'is', null).limit(500)) || [];
+    const c = {}; r.forEach(x => c[x.recorrido_id] = (c[x.recorrido_id] || 0) + 1); return Object.entries(c).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  }
   async cargar(o) { return this._d(await this.sb.from('cargas').insert(o).select().single()); }
   async novedad(o) { return this._d(await this.sb.from('novedades').insert(o).select().single()); }
   // Charlas de seguridad del chofer: las próximas y las de los últimos 60 días, con su asistencia
@@ -388,6 +393,7 @@ class DemoDB {
     Object.assign(t, o); this._save(); this._emit(); return clone(t);
   }
   async iniciarVale(o) {
+    if (o.tramo_libre) o = { ...o, km: 0, recorrido_id: null, tipo: 'km' };
     if (this.s.vales.some(v => v.vehiculo_id === o.vehiculo_id && !v.fin)) throw new Error('Ya hay un viaje en curso para este vehículo.');
     if ((this.s.adicionales || []).some(x => x.vehiculo_id === o.vehiculo_id && !x.fin)) throw new Error('Hay un viaje adicional en curso. Finalizalo antes de empezar otro viaje.');
     const v = { id: this.s.nVale++, inicio: new Date().toISOString(), fin: null, foto: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o };
@@ -401,6 +407,7 @@ class DemoDB {
     const n = { id: 'nov-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (S.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, turno_id: tu ? tu.id : null, revisada: null, nota_admin: '', editado: null, fotos: [], ...o };
     S.novedades.push(n); this._save(); this._emit(); return clone(n);
   }
+  async frecuentes(vid) { const d = new Date(Date.now() - 45 * 864e5).toISOString(), c = {}; this.s.vales.filter(v => v.vehiculo_id === vid && v.inicio >= d && v.recorrido_id).forEach(v => c[v.recorrido_id] = (c[v.recorrido_id] || 0) + 1); return Object.entries(c).sort((a, b) => b[1] - a[1]).map(x => x[0]); }
   async misCharlas(vid) {
     const S = this.s, d = new Date(Date.now() - 60 * 864e5).toISOString();
     const charlas = S.charlas.filter(c => c.fecha >= d && c.estado !== 'cancelada' && (!c.convocados || c.convocados.includes(vid))).sort((a, b) => a.fecha.localeCompare(b.fecha));

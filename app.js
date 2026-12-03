@@ -229,7 +229,7 @@ function renderChofer() {
   let h = '';
   if (p === 'home') {
     const it = [...E.hoy.vales.map(x => [x.inicio, `${fHora(x.inicio)} ${esc(x.descripcion)}`, x.fin ? (x.foto ? '<span class="tag ok">Con foto</span>' : '<span class="tag w">Sin foto</span>') : '<span class="tag p">En curso</span>']),
-      ...E.hoy.marcas.map(x => [x.hora, `${fHora(x.hora)} ${esc(x.tipo)}${SV(x.servicio_id) ? ' · ' + esc(SV(x.servicio_id).empresa) : ''}`, '<span class="tag ok">Registrado</span>']),
+      ...E.hoy.marcas.map(x => [x.hora, `${fHora(x.hora)} ${esc(x.tipo)}${SV(x.servicio_id) ? ' · ' + esc(SV(x.servicio_id).empresa) : x.tramo ? ' · ' + esc(x.tramo) : ''}`, '<span class="tag ok">Registrado</span>']),
       ...E.hoy.cargas.map(x => [x.hora, `${fHora(x.hora)} Combustible ${nf(x.litros, 1)} L`, x.foto ? '<span class="tag ok">Con ticket</span>' : '<span class="tag w">Sin ticket</span>']),
       ...(E.hoy.adicionales || []).map(x => [x.inicio, `${fHora(x.inicio)} Viaje adicional N° ${x.numero}: ${esc(x.cliente)}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
       ...(((A.mc && A.mc.asistencias) || []).filter(a => diaKey(a.hora) === diaKey(new Date())).map(a => { const c = ((A.mc && A.mc.charlas) || []).find(x => x.id === a.charla_id); return [a.hora, `${fHora(a.hora)} Charla: ${esc(c ? c.tema : '')}`, '<span class="tag ok">Asistencia registrada</span>']; })),
@@ -283,18 +283,44 @@ function renderChofer() {
     ${campoFoto('Foto del tablero (recomendada)')}<button class="big-btn" data-ch="cerrarTurno">Cerrar turno</button>`;
   } else if (p === 'nuevo' && auto && tu) {
     const op = r => `<button class="opt" data-rec="${r.id}" aria-pressed="${A.tmp.rec === r.id}"><span>${esc(recNombre(r))}</span><span class="muted nw">${nf(r.km)} km</span></button>`;
-    const act = A.cat.recorridos.filter(r => r.activo);
-    h = `${back}<h3>Nuevo viaje</h3><p class="small muted" style="margin:0">Recorridos</p>${act.filter(r => r.tipo === 'km').map(op).join('') || '<p class="small muted">No hay recorridos cargados.</p>'}
-    <p class="small muted" style="margin:12px 0 0">Viajes cortos y gestiones</p>${act.filter(r => r.tipo !== 'km').map(op).join('')}
-    <label class="field"><span>Pasajeros (uno por línea)</span><textarea id="pas" rows="3" placeholder="Nombre y apellido">${tv('pas')}</textarea></label>
-    <button class="big-btn" data-ch="iniciarVale" ${A.tmp.rec ? '' : 'disabled'}>Iniciar ahora</button>`;
+    const act = A.cat.recorridos.filter(r => r.activo), km = act.filter(r => r.tipo === 'km'), otros = act.filter(r => r.tipo !== 'km');
+    const K = x => String(x || '').trim().toUpperCase(), q = (A.tmp.rbus || '').trim().toUpperCase();
+    const frec = (A.frec || []).map(id => act.find(r => r.id === id)).filter(Boolean).slice(0, 4);
+    const origenes = [...new Set(km.map(r => K(r.origen)))].sort((a, b) => a.localeCompare(b));
+    const sel = R(A.tmp.rec);
+    h = `${back}<h3>Nuevo viaje</h3>`;
+    if (A.tmp.libre) {
+      h += `<div class="vcard"><strong>Tramo que no está en la lista</strong><p class="small muted" style="margin:4px 0 8px">Escribí desde dónde salís y a dónde vas. Administración lo revisa y le carga los km.</p>
+      <div class="form-grid"><label class="field"><span>Desde</span><input id="lori" maxlength="80" list="lugares" value="${tv('lori')}" placeholder="Ej.: Eldorado"></label><label class="field"><span>Hasta</span><input id="ldes" maxlength="80" list="lugares" value="${tv('ldes')}" placeholder="Ej.: Colonia Victoria"></label></div>
+      <datalist id="lugares">${[...new Set(km.flatMap(r => [K(r.origen), K(r.destino)]))].sort().map(x => `<option>${esc(x)}</option>`).join('')}</datalist>
+      <button class="link" data-ch="lista">← Volver a la lista de recorridos</button></div>`;
+    } else {
+      if (sel) h += `<div class="vcard sel-rec"><div class="small muted">Elegiste</div><strong style="font-size:19px">${esc(recNombre(sel))}</strong><div class="small muted">${nf(sel.km)} km</div><button class="link" data-ch="cambiarRec">Cambiar</button></div>`;
+      else {
+        if (frec.length && !q && !A.tmp.ro) h += `<p class="small muted" style="margin:0">Tus viajes de siempre</p>${frec.map(op).join('')}`;
+        h += `<label class="field" style="margin-top:10px"><span>Buscar recorrido</span><input id="rbus" type="search" autocomplete="off" value="${tv('rbus')}" placeholder="Ej.: Wanda, MDF, aeropuerto"></label>`;
+        if (q) { const m = act.filter(r => recNombre(r).toUpperCase().includes(q)); h += m.map(op).join('') || '<p class="small muted">No hay recorridos con ese nombre.</p>'; }
+        else {
+          h += `<p class="small muted" style="margin:10px 0 4px">¿Desde dónde salís?</p><div class="chips">${origenes.map(o => `<button class="chip-o" data-ro="${esc(o)}" aria-pressed="${A.tmp.ro === o}">${esc(o)}</button>`).join('')}</div>`;
+          if (A.tmp.ro) h += `<p class="small muted" style="margin:12px 0 0">¿A dónde vas?</p>${km.filter(r => K(r.origen) === A.tmp.ro).map(op).join('')}`;
+          if (otros.length) h += `<p class="small muted" style="margin:12px 0 0">Viajes cortos y gestiones</p>${otros.map(op).join('')}`;
+        }
+        h += `<button class="big-btn alt libre" data-ch="libre">Mi viaje no está en la lista</button>`;
+      }
+    }
+    h += `<label class="field"><span>Pasajeros (uno por línea)</span><textarea id="pas" rows="3" placeholder="Nombre y apellido">${tv('pas')}</textarea></label>
+    <button class="big-btn" data-ch="iniciarVale" ${A.tmp.rec || A.tmp.libre ? '' : 'disabled'}>Iniciar ahora</button>`;
   } else if (p === 'fin' && cu) {
     h = `${back}<h3>Finalizar viaje</h3><div class="vcard"><strong>${esc(cu.descripcion)}</strong><div class="small muted">Inició ${fHora(cu.inicio)} · ${nf(cu.km)} km</div><div class="small">${cu.pasajeros.map(esc).join(', ') || 'Sin pasajeros cargados'}</div></div>
     ${campoFoto('Foto del vale firmado')}<button class="big-btn" data-ch="finalizarVale" ${A.tmp.foto ? '' : 'disabled'}>Guardar vale</button><button class="link" data-ch="finalizarVale" data-sin="1">Guardar sin foto (queda pendiente)</button>`;
   } else if (p === 'marca' && tu) {
     const ss = misServicios(), hoyM = E.hoy.marcas || [];
     h = `${back}<h3>Marcar servicio</h3>${ss.length ? `<p class="small muted" style="margin-top:-4px">Elegí el servicio que estás haciendo y marcá el ingreso, la salida o una salida extra.</p>
-    ${ss.map(sv => { const mm = hoyM.filter(m => m.servicio_id === sv.id); return `<div class="vcard srv"><strong>${esc(sv.empresa)}</strong>${mm.length ? `<div class="small" style="margin-top:4px">Hoy: ${mm.map(m => `${esc(m.tipo)} ${fHora(m.hora)}`).join(' · ')}</div>` : ''}<div class="srv-btns">${['Ingreso', 'Salida', 'Extra'].map(x => `<button class="btn" data-marca="${x}" data-srv="${sv.id}">${x}</button>`).join('')}</div></div>`; }).join('')}` : '<p>Este vehículo no tiene un servicio fijo asignado. Avisale a administración.</p>'}`;
+    ${A.tmp.mlibre ? '' : ''}${ss.map(sv => { const mm = hoyM.filter(m => m.servicio_id === sv.id); return `<div class="vcard srv"><strong>${esc(sv.empresa)}</strong>${mm.length ? `<div class="small" style="margin-top:4px">Hoy: ${mm.map(m => `${esc(m.tipo)} ${fHora(m.hora)}`).join(' · ')}</div>` : ''}<div class="srv-btns">${['Ingreso', 'Salida', 'Extra'].map(x => `<button class="btn" data-marca="${x}" data-srv="${sv.id}">${x}</button>`).join('')}</div></div>`; }).join('')}` : '<p>Este vehículo no tiene un servicio fijo asignado.</p>'}
+    <div class="vcard srv libre"><strong>Otro servicio o tramo</strong><div class="small muted">Si el que estás haciendo no está en la lista, escribí el tramo. Administración lo revisa.</div>
+    <div class="form-grid" style="margin-top:8px"><label class="field"><span>Desde</span><input id="mori" maxlength="80" value="${tv('mori')}" placeholder="Ej.: Esperanza"></label><label class="field"><span>Hasta</span><input id="mdes" maxlength="80" value="${tv('mdes')}" placeholder="Ej.: Montecarlo"></label></div>
+    ${hoyM.filter(m => !m.servicio_id).length ? `<div class="small">Hoy: ${hoyM.filter(m => !m.servicio_id).map(m => `${esc(m.tipo)} ${esc(m.tramo || '')} ${fHora(m.hora)}`).join(' · ')}</div>` : ''}
+    <div class="srv-btns">${['Ingreso', 'Salida', 'Extra'].map(x => `<button class="btn" data-marca="${x}" data-srv="libre">${x}</button>`).join('')}</div></div>`;
   } else if (p === 'comb') {
     h = `${back}<h3>Carga de combustible</h3><div class="vcard small">Vehículo ${PLATE(v.patente)} · ${v.combustible}</div>
     <label class="field"><span>Estación</span><input id="cest" value="${tv('cest')}" list="estaciones" placeholder="Ej.: YPF Ruta 12"><datalist id="estaciones"><option>YPF</option><option>Axion</option><option>Shell</option></datalist></label>
@@ -379,6 +405,7 @@ const accChofer = {
     A.pant = 'tIni'; renderChofer(); window.scrollTo(0, 0);
   },
   nov: () => irA('nov'),
+  nuevo: () => { irA('nuevo'); A.db.frecuentes(A.vid).then(f => { A.frec = f; if (A.pant === 'nuevo' && !A.tmp.rbus) { guardarCampos(); renderChofer(); } }).catch(e => console.warn(e)); },
   uIni: () => irA('uIni'), uFin: () => irA('uFin'),
   aIni: async () => { irA('aIni'); try { A.clientesAd = await A.db.clientesAdicionales(); if (A.pant === 'aIni') { guardarCampos(); renderChofer(); } } catch (e) { console.warn(e); } },
   aFin: () => irA('aFin'),
@@ -441,7 +468,7 @@ const accChofer = {
     await A.db.novedad({ vehiculo_id: A.vid, chofer_id: A.perfil.id, tipo: A.tmp.nt, emergencia: em, descripcion: desc, odometro: odo >= 0 ? odo : null, fotos, lat: g && g.lat, lng: g && g.lng });
     okChofer(em ? 'Emergencia enviada a administración' : 'Novedad registrada', novTipo(A.tmp.nt) + ' · ' + fHora(new Date()));
   }, 'Enviando…'),
-  tIni: () => irA('check'), tFin: () => irA('tFin'), nuevo: () => irA('nuevo'), fin: () => irA('fin'), comb: () => irA('comb'), marca: () => irA('marca'),
+  tIni: () => irA('check'), tFin: () => irA('tFin'), fin: () => irA('fin'), comb: () => irA('comb'), marca: () => irA('marca'),
   abrirTurno: () => ocupado(async () => {
     const o = parseInt($('#odo').value, 10), u = ultimoReg(A.est);
     if (!(o >= 0)) throw new Error('Ingresá el kilometraje del tablero.');
@@ -465,10 +492,19 @@ const accChofer = {
     detenerUbicacion();
     okChofer('Turno cerrado', `${fHora(tu.inicio)} a ${fHora(new Date())} · ${nf(o - tu.odo_ini)} km recorridos`);
   }),
+  libre: () => { guardarCampos(); A.tmp.libre = true; A.tmp.rec = null; renderChofer(); },
+  lista: () => { guardarCampos(); A.tmp.libre = false; renderChofer(); },
+  cambiarRec: () => { guardarCampos(); A.tmp.rec = null; renderChofer(); },
   iniciarVale: () => ocupado(async () => {
-    const r = R(A.tmp.rec), tu = A.est.turno; if (!r) throw new Error('Elegí un recorrido.');
-    const pas = ($('#pas').value || '').split('\n').map(s => s.trim()).filter(Boolean), g = await ubicAhora();
-    await A.db.iniciarVale({ turno_id: tu.id, vehiculo_id: A.vid, chofer_id: A.perfil.id, recorrido_id: r.id, descripcion: recNombre(r), tipo: r.tipo, km: r.km, pasajeros: pas, lat_ini: g && g.lat, lng_ini: g && g.lng });
+    guardarCampos(); const tu = A.est.turno, pas = (A.tmp.pas || '').split('\n').map(s => s.trim()).filter(Boolean);
+    let o;
+    if (A.tmp.libre) {
+      const ori = (A.tmp.lori || '').trim(), des = (A.tmp.ldes || '').trim();
+      if (!ori || !des) throw new Error('Escribí desde dónde salís y a dónde vas.');
+      o = { recorrido_id: null, descripcion: `${ori.toUpperCase()} → ${des.toUpperCase()}`, tipo: 'km', km: 0, tramo_libre: true };
+    } else { const r = R(A.tmp.rec); if (!r) throw new Error('Elegí un recorrido.'); o = { recorrido_id: r.id, descripcion: recNombre(r), tipo: r.tipo, km: r.km }; }
+    const g = await ubicAhora();
+    await A.db.iniciarVale({ turno_id: tu.id, vehiculo_id: A.vid, chofer_id: A.perfil.id, ...o, pasajeros: pas, lat_ini: g && g.lat, lng_ini: g && g.lng });
     A.tmp = {}; A.pant = 'home'; await recargarChofer(); toast('Viaje iniciado a las ' + fHora(new Date()) + '.');
   }, 'Iniciando viaje…'),
   finalizarVale: d => ocupado(async () => {
@@ -493,6 +529,8 @@ document.addEventListener('click', e => {
   const c = e.target.closest('[data-cerrar]'); if (c) { cerrarModal(); return; }
   const ck = e.target.closest('[data-ck]');
   if (ck && $('#pbody')) { e.preventDefault(); (A.tmp.items = A.tmp.items || {})[ck.dataset.ck] = ck.dataset.v === '1'; ck.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === ck))); return; }
+  const ro = e.target.closest('[data-ro]');
+  if (ro && A.pant === 'nuevo') { e.preventDefault(); guardarCampos(); A.tmp.ro = A.tmp.ro === ro.dataset.ro ? null : ro.dataset.ro; renderChofer(); return; }
   const um = e.target.closest('[data-um]');
   if (um && $('#pbody') && A.pant === 'uIni') { e.preventDefault(); guardarCampos(); A.tmp.um = um.dataset.um; renderChofer(); return; }
   const nt = e.target.closest('[data-nt],[data-ne]');
@@ -500,8 +538,15 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-ch],[data-rec],[data-marca]');
   if (!b || b.disabled || !$('#pbody')) return;
   e.preventDefault();
-  if (b.dataset.rec) { guardarCampos(); A.tmp.rec = b.dataset.rec; renderChofer(); return; }
+  if (b.dataset.rec) { guardarCampos(); A.tmp.rec = b.dataset.rec; renderChofer(); window.scrollTo(0, 0); return; }
   if (b.dataset.marca) {
+    if (b.dataset.srv === 'libre') {
+      guardarCampos(); const ori = (A.tmp.mori || '').trim(), des = (A.tmp.mdes || '').trim(), tipo = b.dataset.marca;
+      if (!ori || !des) { toast('Escribí desde dónde y hasta dónde es el tramo.'); return; }
+      const tramo = `${ori.toUpperCase()} → ${des.toUpperCase()}`;
+      ocupado(async () => { const g = await ubicAhora(); await A.db.marcar({ servicio_id: null, tramo, vehiculo_id: A.vid, chofer_id: A.perfil.id, tipo, km: 0, lat: g && g.lat, lng: g && g.lng }); okChofer(tipo + ' registrado', tramo + ' · ' + fHora(new Date())); });
+      return;
+    }
     const s = A.cat.servicios.find(x => x.id === b.dataset.srv) || misServicios()[0]; if (!s) return;
     const tipo = b.dataset.marca, prev = (A.est.hoy.marcas || []).filter(m => m.servicio_id === s.id && m.tipo === tipo).pop(), clave = s.id + tipo;
     if (prev && tipo !== 'Extra' && A.tmp.okMarca !== clave) { A.tmp.okMarca = clave; toast(`Ya marcaste ${tipo.toLowerCase()} de "${s.empresa}" a las ${fHora(prev.hora)}. Si es otro, tocá ${tipo} de nuevo.`, 6000); return; }
@@ -512,6 +557,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'odo' && A.pant === 'tFin') prevKm();
+  if (e.target.id === 'rbus' && A.pant === 'nuevo') { guardarCampos(); renderChofer(); const i = $('#rbus'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
   if ((e.target.id === 'clt' || e.target.id === 'cpl') && A.pant === 'comb') { A.tmp[e.target.id] = e.target.value; const el = $('#ctot'), t = totalComb(); if (el) { el.textContent = t; el.hidden = !t; } }
   if (e.target.id === 'aodo' && A.pant === 'aFin' && A.est.adicional) { const k = parseInt(e.target.value, 10) - A.est.adicional.odo_ini, el = $('#akm'); if (el) el.textContent = k >= 0 ? `Recorriste ${nf(k)} km en este viaje.` : ''; }
   if (e.target.id === 'uodo' && A.pant === 'uFin' && A.est.uso) { const k = parseInt(e.target.value, 10) - A.est.uso.odo_ini, el = $('#ukm'); if (el) el.textContent = k >= 0 ? `Recorriste ${nf(k)} km fuera de turno.` : ''; }
