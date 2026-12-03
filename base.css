@@ -278,3 +278,6 @@ a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration
 @media (max-width:900px){.dch{grid-template-columns:repeat(2,1fr)}}
 .dch-pie{flex-direction:column;align-items:stretch;text-align:center}
 .dch-pie .btn{justify-content:center}
+/* 1.2.7 · relevos */
+.vcard.relevo{border-left:5px solid #7048e8}
+.relevo-btn{border-color:#7048e8!important;color:#5f3dc4!important}

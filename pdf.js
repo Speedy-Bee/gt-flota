@@ -128,6 +128,28 @@ async function pdfCharla(c) {
   finally { cargando(false); }
 }
 
+/* ---------- relevos ---------- */
+function tablasRelevos(doc, y, l) {
+  const S = resumenRelevos(l), j = s => [...s].join(', ');
+  y = tabla(doc, y, ['Chofer relevado', 'Veces', 'Horas', 'Lo relevaron'], S.relevados.map(x => [x.nombre, x.n, nf(x.h, 1), j(x.otros)]), { columnStyles: { 0: { fontStyle: 'bold' }, ...numCols([1, 2]) } });
+  y = tabla(doc, y, ['Chofer que relevó', 'Veces', 'Horas', 'Reemplazó a'], S.relevantes.map(x => [x.nombre, x.n, nf(x.h, 1), j(x.otros)]), { columnStyles: { 0: { fontStyle: 'bold' }, ...numCols([1, 2]) } });
+  y = tabla(doc, y, ['Patente', 'Vehículo', 'Relevos', 'Horas', 'Km', 'Choferes que lo manejaron'], S.vehiculos.map(x => [x.pat, x.mod, x.n, nf(x.h, 1), x.km ? nf(x.km) : '-', j(x.ch)]), { columnStyles: { 0: { fontStyle: 'bold' }, ...numCols([2, 3, 4]) } });
+  return tabla(doc, y, ['N°', 'Inicio', 'Fin', 'Patente', 'Chofer que relevó', 'Chofer relevado', 'Motivo', 'Horas', 'Km'], l.map(r => [r.numero, fFecha(r.inicio) + ' ' + fHora(r.inicio), r.fin ? fFecha(r.fin) + ' ' + fHora(r.fin) : 'en curso', patRel(r), r.relevante_nombre, r.relevado_nombre, (r.motivo || '-') + (r.observaciones ? ' - ' + r.observaciones : ''), nf(horasRel(r), 1), kmRel(r) != null ? nf(kmRel(r)) : '-']), { styles: { ...tablaBase.styles, fontSize: 7.8 }, columnStyles: numCols([0, 7, 8]) });
+}
+async function pdfRelevos(R) {
+  cargando(true, 'Armando el informe de relevos…');
+  try {
+    const l = relevosDe(R).slice().reverse(), S = resumenRelevos(l), vtxt = A.f.veh ? V(A.f.veh).patente : 'Toda la flota';
+    const doc = nuevoDoc(); let y = encabezado(doc, 'Informe de relevos', R.tit + ' · ' + vtxt);
+    doc.autoTable({ ...tablaBase, startY: y, theme: 'grid', body: [['Período', `${fFechaL(R.desde)} al ${fFechaL(new Date(R.hasta - 864e5))}`], ['Relevos', String(l.length) + (l.some(r => !r.fin) ? ` (${l.filter(r => !r.fin).length} en curso)` : '')], ['Horas de relevo', nf(S.horas, 1)], ['Choferes relevados', String(S.relevados.length)], ['Choferes que hicieron relevos', String(S.relevantes.length)], ['Vehículos utilizados', String(S.vehiculos.length)]].map(r => r.map(pt)), columnStyles: { 0: { fontStyle: 'bold', cellWidth: 60 } } });
+    y = doc.lastAutoTable.finalY + 8;
+    if (!l.length) { doc.setFontSize(10); doc.text(pt('No hubo relevos en este período.'), 14, y); }
+    else { y = seccion(doc, y, 'Resumen por chofer y vehículo, y detalle'); tablasRelevos(doc, y, l); }
+    guardarPDF(doc, `informe-relevos-${R.tit.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.pdf`);
+  } catch (e) { console.error(e); toast('No se pudo generar el PDF: ' + traducirError(e), 6000); }
+  finally { cargando(false); }
+}
+
 /* ---------- informe general ---------- */
 async function pdfGeneral(o) {
   if (!o.desde || !o.hasta || o.hasta < o.desde) { toast('Revisá las fechas del informe.'); return; }
@@ -137,9 +159,9 @@ async function pdfGeneral(o) {
     let D;
     if (A.desde && d.getTime() === A.desde.getTime() && h.getTime() === A.hasta.getTime()) D = A.per;
     else D = prep(await A.db.periodo(d.toISOString(), h.toISOString()));
-    if (o.veh) { const f = x => x.vehiculo_id === o.veh; D = prep({ turnos: D.turnos.filter(f), vales: D.vales.filter(f), marcas: D.marcas.filter(f), cargas: D.cargas.filter(f), checks: (D.checks || []).filter(f), novedades: (D.novedades || []).filter(f), usos: (D.usos || []).filter(f), adicionales: (D.adicionales || []).filter(f), revisadas: D.revisadas }); }
+    if (o.veh) { const f = x => x.vehiculo_id === o.veh; D = prep({ turnos: D.turnos.filter(f), vales: D.vales.filter(f), marcas: D.marcas.filter(f), cargas: D.cargas.filter(f), checks: (D.checks || []).filter(f), novedades: (D.novedades || []).filter(f), usos: (D.usos || []).filter(f), adicionales: (D.adicionales || []).filter(f), relevos: (D.relevos || []).filter(f), revisadas: D.revisadas }); }
     const enRango = x => { const t = new Date(x); return t >= d && t < h; };
-    D = prep({ ...D, turnos: D.turnos.filter(t => enRango(t.inicio)), vales: D.vales.filter(v => enRango(v.inicio)), checks: (D.checks || []).filter(c => enRango(c.hora)), novedades: (D.novedades || []).filter(n => enRango(n.hora)), usos: (D.usos || []).filter(u => enRango(u.inicio)), adicionales: (D.adicionales || []).filter(x => enRango(x.inicio)), charlas: (D.charlas || []).filter(c => enRango(c.fecha)) });
+    D = prep({ ...D, turnos: D.turnos.filter(t => enRango(t.inicio)), vales: D.vales.filter(v => enRango(v.inicio)), checks: (D.checks || []).filter(c => enRango(c.hora)), novedades: (D.novedades || []).filter(n => enRango(n.hora)), usos: (D.usos || []).filter(u => enRango(u.inicio)), adicionales: (D.adicionales || []).filter(x => enRango(x.inicio)), relevos: (D.relevos || []).filter(x => enRango(x.inicio)), charlas: (D.charlas || []).filter(c => enRango(c.fecha)) });
     const st = Object.values(stats(D)).filter(x => !o.veh || x.v.id === o.veh), sec = o.sec;
     const per = fFechaL(d) + ' al ' + fFechaL(new Date(h - 864e5)), vtxt = o.veh ? V(o.veh).patente + ' · ' + V(o.veh).chofer_nombre : 'Toda la flota';
     const doc = nuevoDoc(); let y = encabezado(doc, 'Informe general', per + ' · ' + vtxt);
@@ -182,6 +204,11 @@ async function pdfGeneral(o) {
       y = seccion(doc, y, `Charlas de seguridad y capacitaciones (${cs.length})`);
       y = cs.length ? tabla(doc, y, ['N°', 'Fecha', 'Tema', 'A cargo de', 'Asistencia', 'Estado'], cs.map(c => { const n = (A.per.axc[c.id] || []).length, cv = convocadosDe(c).length; return [c.numero, fFecha(c.fecha) + ' ' + fHora(c.fecha), (CH_TIPOS[c.tipo] || '') + ': ' + c.tema, c.disertante || '-', `${n} de ${cv} (${cv ? Math.round(n / cv * 100) : 0} %)`, (CH_EST[c.estado] || [''])[0]]; }), { columnStyles: numCols([0]) })
         : (doc.setFont('helvetica', 'normal'), doc.setFontSize(9), doc.text(pt('No hubo charlas en el período.'), 14, y + 4), y + 12);
+    }
+    if (sec.rel) {
+      const rl = (D.relevos || []).slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
+      y = seccion(doc, y, `Relevos de choferes (${rl.length})`);
+      y = rl.length ? tablasRelevos(doc, y, rl) : (doc.setFont('helvetica', 'normal'), doc.setFontSize(9), doc.text(pt('No hubo relevos en el período.'), 14, y + 4), y + 12);
     }
     if (sec.adic) {
       const ad = D.adicionales.slice().sort((a, b) => a.inicio.localeCompare(b.inicio)), kt = ad.reduce((a, x) => a + kmAd(x), 0);

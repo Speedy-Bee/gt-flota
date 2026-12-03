@@ -2,8 +2,8 @@
 /* GT Flota 1.0.0 · panel de administración */
 
 const ESC = ['0 – 3.000 km', '3.001 – 3.500 km', '3.501 – 4.000 km', '4.001 – 4.500 km', '4.501 – 5.000 km'], TOPE = [3000, 3500, 4000, 4500, 5000];
-const TABS = [['control', 'Control'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['fuera', 'Fuera de turno'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['adic', 'Viajes adicionales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['charlas', 'Charlas de seguridad'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfgs', 'Servicios (config.)']];
-const GRUPOS = { op: ['control', 'mapa', 'turnos', 'fuera', 'checks', 'vales', 'adic', 'comb', 'nov', 'charlas'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfgs'] };
+const TABS = [['control', 'Control'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['fuera', 'Fuera de turno'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['adic', 'Viajes adicionales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['relev', 'Relevos'], ['charlas', 'Charlas de seguridad'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfgs', 'Servicios (config.)']];
+const GRUPOS = { op: ['control', 'mapa', 'turnos', 'fuera', 'checks', 'vales', 'adic', 'comb', 'nov', 'relev', 'charlas'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfgs'] };
 const mesActual = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
 const rangoMes = m => { const [y, mm] = m.split('-').map(Number); return [new Date(y, mm - 1, 1), new Date(y, mm, 1)]; };
 const nombreMes = m => { const [y, mm] = m.split('-').map(Number); return new Date(y, mm - 1, 1).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }); };
@@ -17,6 +17,7 @@ const finde = d => { const w = new Date(d).getDay(); return w === 0 || w === 6; 
 
 /* ---------- cálculos sobre un conjunto de datos D ---------- */
 function prep(D) {
+  D.relevos = D.relevos || [];
   D.charlas = D.charlas || []; D.asistencias = D.asistencias || []; D.axc = {}; D.asistencias.forEach(a => (D.axc[a.charla_id] = D.axc[a.charla_id] || []).push(a));
   D.adicionales = D.adicionales || []; D.axt = {}; D.adicionales.forEach(x => { if (x.turno_id) (D.axt[x.turno_id] = D.axt[x.turno_id] || []).push(x); });
   D.usos = D.usos || []; D.gdec = {}; D.uxt = {};
@@ -57,6 +58,7 @@ function alertas(D) {
   D.marcas.filter(m => !m.servicio_id).forEach(m => a.push({ k: 'tramo:m' + m.id, t: 'tramo', tit: 'Servicio no listado: ' + (m.tramo || 'sin nombre'), txt: `${m.tipo} del ${fFecha(m.hora)} a las ${fHora(m.hora)}. Asignalo a un servicio fijo (o crealo) para que sume en el informe de servicios.`, vid: m.vehiculo_id, ch: m.chofer_nombre, asigMarca: m.id }));
   D.charlas.filter(c => c.estado === 'programada' && new Date(c.fecha).getTime() + c.duracion_min * 6e4 < Date.now()).forEach(c => a.push({ k: 'cha:' + c.id, t: 'check', tit: 'Charla sin cerrar: ' + c.tema, txt: `Fue el ${fFecha(c.fecha)} a las ${fHora(c.fecha)}. Asistencia registrada: ${(D.axc[c.id] || []).length} de ${convocadosDe(c).length}. Revisá la asistencia y marcala como realizada.`, charla: c.id }));
   D.adicionales.filter(x => !x.fin && diaKey(x.inicio) < diaKey(new Date())).forEach(x => a.push({ k: 'adab:' + x.id, t: 'abierto', tit: 'Viaje adicional sin finalizar', txt: `N° ${x.numero} · ${x.cliente}, desde el ${fFecha(x.inicio)} a las ${fHora(x.inicio)}.`, vid: x.vehiculo_id }));
+  D.relevos.filter(r => !r.fin && diaKey(r.inicio) < diaKey(new Date())).forEach(r => a.push({ k: 'relab:' + r.id, t: 'abierto', tit: 'Relevo sin terminar', txt: `${r.relevante_nombre} reemplaza a ${r.relevado_nombre}, desde el ${fFecha(r.inicio)} a las ${fHora(r.inicio)}.`, vid: r.vehiculo_id, ch: r.relevante_nombre }));
   D.usos.filter(u => !u.fin && diaKey(u.inicio) < diaKey(new Date())).forEach(u => a.push({ k: 'uab:' + u.id, t: 'abierto', tit: 'Uso fuera de turno sin terminar', txt: `${usoMotivo(u.motivo)}, desde el ${fFecha(u.inicio)} a las ${fHora(u.inicio)}.`, vid: u.vehiculo_id, fuera: 1 }));
   D.turnos.filter(t => turnoAlerta(D, t)).forEach(t => { const x = difTurno(D, t); a.push({ k: 'dif:' + t.id + ':' + umbral(), t: 'dif', tit: `Turno con ${nf(x.d)} km sin vale (+${x.p} %)`, txt: `${fFecha(t.inicio)}: ${nf(x.kr)} km reales en el odómetro contra ${nf(x.kv)} km cargados en vales${x.ka ? ` y ${nf(x.ka)} km en viajes adicionales` : ''}.`, vid: t.vehiculo_id, turno: t.id }); });
   D.cargas.filter(c => !enTurno(D, c)).forEach(c => a.push({ k: 'comb:' + c.id, t: 'comb', tit: 'Carga de combustible fuera del turno', txt: `Ticket de ${nf(c.litros, 1)} L${c.estacion ? ' en ' + c.estacion : ''}, el ${fFecha(c.hora)} a las ${fHora(c.hora)}, fuera del horario de turno.`, vid: c.vehiculo_id, carga: c.id }));
@@ -147,7 +149,7 @@ function avisarEmergencias() {
   try { const c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.setValueAtTime(.25, c.currentTime); o.start(); o.stop(c.currentTime + .6); } catch (e) { }
 }
 function cuentas() {
-  const D = A.per; return { control: [alertas(D).length, 'r'], mapa: [Object.values(A.ubic).filter(u => Date.now() - new Date(u.actualizado) < 180000).length, 'g'], turnos: [D.turnos.length], charlas: (() => { const n = D.charlas.filter(c => c.estado !== 'cancelada' && c.fecha >= new Date().toISOString()).length; return [n || D.charlas.length, '']; })(), adic: [D.adicionales.length], fuera: (() => { const n = D.turnos.filter(t => t.gap > 0 && (D.gdec[t.id] || {}).sin > 2).length; return [n || D.usos.length, n ? 'r' : '']; })(), checks: [D.checks.filter(c => c.no_cumple > 0).length || D.checks.length, D.checks.some(c => c.no_cumple > 0) ? 'r' : ''], vales: [D.vales.length], comb: [D.cargas.length], nov: (() => { const p = D.novedades.filter(n => !n.revisada).length; return [p || D.novedades.length, p ? 'r' : '']; })(), serv: [A.cat.servicios.filter(s => s.activo).length], liq: [''], tar: [A.cat.tarifas.length], inf: [''], cfgv: [A.cat.vehiculos.length], cfgr: [A.cat.recorridos.filter(r => r.activo).length], cfgs: [A.cat.servicios.length] };
+  const D = A.per; return { control: [alertas(D).length, 'r'], mapa: [Object.values(A.ubic).filter(u => Date.now() - new Date(u.actualizado) < 180000).length, 'g'], turnos: [D.turnos.length], charlas: (() => { const n = D.charlas.filter(c => c.estado !== 'cancelada' && c.fecha >= new Date().toISOString()).length; return [n || D.charlas.length, '']; })(), adic: [D.adicionales.length], relev: [(D.relevos || []).filter(r => !r.fin).length || (D.relevos || []).length, (D.relevos || []).some(r => !r.fin) ? 'g' : ''], fuera: (() => { const n = D.turnos.filter(t => t.gap > 0 && (D.gdec[t.id] || {}).sin > 2).length; return [n || D.usos.length, n ? 'r' : '']; })(), checks: [D.checks.filter(c => c.no_cumple > 0).length || D.checks.length, D.checks.some(c => c.no_cumple > 0) ? 'r' : ''], vales: [D.vales.length], comb: [D.cargas.length], nov: (() => { const p = D.novedades.filter(n => !n.revisada).length; return [p || D.novedades.length, p ? 'r' : '']; })(), serv: [A.cat.servicios.filter(s => s.activo).length], liq: [''], tar: [A.cat.tarifas.length], inf: [''], cfgv: [A.cat.vehiculos.length], cfgr: [A.cat.recorridos.filter(r => r.activo).length], cfgs: [A.cat.servicios.length] };
 }
 function renderPanel() {
   if (A.tab !== 'mapa' && A.map) { A.map.remove(); A.map = null; A.mk = {}; }
@@ -155,7 +157,7 @@ function renderPanel() {
   $('#sidenav').innerHTML = TABS.map(([k, l]) => `<button data-go="${k}" aria-current="${A.tab === k}">${badge(k)}${l}</button>`).join('');
   document.querySelectorAll('.dd .menu').forEach(m => m.innerHTML = GRUPOS[m.dataset.g].map(k => `<button data-go="${k}"><span>${lab(k)}</span>${badge(k)}</button>`).join(''));
   $('#mes').value = A.mes;
-  const f = { control: pControl, mapa: pMapa, turnos: pTurnos, fuera: pFuera, checks: pChecks, vales: pVales, adic: pAdic, charlas: pCharlas, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfgs: pCfgS }[A.tab];
+  const f = { control: pControl, mapa: pMapa, turnos: pTurnos, fuera: pFuera, checks: pChecks, vales: pVales, adic: pAdic, relev: pRelevos, charlas: pCharlas, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfgs: pCfgS }[A.tab];
   $('#pane').innerHTML = f();
   fotosRemotas($('#pane'));
   if (A.tab === 'mapa') mapaIniciar();
@@ -355,6 +357,62 @@ function pAdic() {
   ${l.slice(0, A.lim).map(x => { const v = V(x.vehiculo_id), fs = x.fotos || []; return `<tr><td class="nw">${x.numero}${EDIT(x)}</td><td class="nw">${fFecha(x.inicio)}</td><td class="nw">${fHora(x.inicio)}–${x.fin ? fHora(x.fin) : '<span class="tag p">en curso</span>'}</td><td>${esc(CH(x))}</td><td>${PLATE(v.patente)}</td><td><strong>${esc(x.cliente)}</strong></td><td>${esc(x.origen)} → ${esc(x.destino)}${x.observaciones ? `<div class="small muted">${esc(x.observaciones)}</div>` : ''}${x.lat_ini ? `<div class="small"><a href="https://maps.google.com/?q=${x.lat_ini},${x.lng_ini}" target="_blank" rel="noopener">Salida</a>${x.lat_fin ? ` · <a href="https://maps.google.com/?q=${x.lat_fin},${x.lng_fin}" target="_blank" rel="noopener">Llegada</a>` : ''}</div>` : ''}</td><td>${(x.pasajeros || []).map(esc).join(', ') || '—'}</td><td class="n nw">${nf(x.odo_ini)} → ${x.odo_fin != null ? nf(x.odo_fin) : '…'}</td><td class="n">${x.fin ? nf(kmAd(x)) : ''}</td><td>${fs.map(f => `<button class="btn sm" data-a="foto" data-p="${esc(f)}" data-t="Viaje adicional N° ${x.numero} · ${esc(x.cliente)}">Ver</button>`).join('') || '—'}</td><td><div class="acts-c">${x.fin ? `<button class="btn sm" data-a="recorridoAdic" data-id="${x.id}">Recorrido</button> ` : ''}<button class="btn sm" data-a="editAdic" data-id="${x.id}">Editar</button> <button class="btn sm" data-a="borrarReg" data-tabla="adicionales" data-id="${x.id}">Borrar</button></div></td></tr>`; }).join('') || '<tr><td class="empty" colspan="12">No hay viajes adicionales en este período.</td></tr>'}
   </tbody></table></div>${masBtn(l.length)}`;
 }
+/* ---------- relevos ---------- */
+const horasRel = r => Math.max(0, ((r.fin ? new Date(r.fin) : new Date()) - new Date(r.inicio)) / 36e5);
+const kmRel = r => r.odo_fin != null && r.odo_ini != null ? r.odo_fin - r.odo_ini : null;
+const patRel = r => r.patente || V(r.vehiculo_id).patente;
+// Alcance del informe: el mes elegido arriba o un semestre (se carga aparte)
+function relevosAlcance() {
+  const al = A.f.ralc || 'mes';
+  if (al === 'mes') return { k: 'mes', tit: nombreMes(A.mes), l: A.per.relevos, desde: A.desde, hasta: A.hasta };
+  const [y, s] = al.split('-').map(Number), desde = new Date(y, s === 1 ? 0 : 6, 1), hasta = new Date(y, s === 1 ? 6 : 12, 1);
+  return { k: al, tit: `${s === 1 ? 'Primer' : 'Segundo'} semestre ${y}`, l: A.relSem && A.relSem.k === al ? A.relSem.l : null, desde, hasta };
+}
+async function cargarRelSem(R) {
+  if (A.relSem && A.relSem.k === R.k && A.relSem.cargando) return;
+  A.relSem = { k: R.k, cargando: true, l: null };
+  try { A.relSem = { k: R.k, l: await A.db.relevos(R.desde.toISOString(), R.hasta.toISOString()) }; } catch (e) { A.relSem = null; toast(traducirError(e), 6000); }
+  if (A.tab === 'relev') renderPanel();
+}
+const relevosDe = R => R.l.filter(r => !r.fin || (new Date(r.inicio) >= R.desde && new Date(r.inicio) < R.hasta)).filter(r => !A.f.veh || r.vehiculo_id === A.f.veh).sort((a, b) => b.inicio.localeCompare(a.inicio));
+function resumenRelevos(l) {
+  const g = (clave, nom, otro) => { const m = {}; l.forEach(r => { const k = normNom(r[clave]), x = m[k] = m[k] || { nombre: r[clave], n: 0, h: 0, otros: new Set(), veh: new Set() }; x.n++; x.h += horasRel(r); x.otros.add(r[otro]); x.veh.add(patRel(r)); }); return Object.values(m).sort((a, b) => b.n - a.n || b.h - a.h); };
+  const pv = {}; l.forEach(r => { const x = pv[r.vehiculo_id] = pv[r.vehiculo_id] || { pat: patRel(r), mod: r.vehiculo_modelo || V(r.vehiculo_id).modelo, n: 0, h: 0, km: 0, ch: new Set() }; x.n++; x.h += horasRel(r); x.km += kmRel(r) || 0; x.ch.add(r.relevante_nombre); });
+  return { relevados: g('relevado_nombre', 'relevado', 'relevante_nombre'), relevantes: g('relevante_nombre', 'relevante', 'relevado_nombre'), vehiculos: Object.values(pv).sort((a, b) => b.n - a.n), horas: l.reduce((a, r) => a + horasRel(r), 0) };
+}
+function pRelevos() {
+  const R = relevosAlcance(), hoy = new Date(), sems = [];
+  for (const y of [hoy.getFullYear(), hoy.getFullYear() - 1]) for (const s of [2, 1]) if (new Date(y, s === 1 ? 0 : 6, 1) <= hoy) sems.push([`${y}-${s}`, `${s === 1 ? 'Primer' : 'Segundo'} semestre ${y}`]);
+  const sel = `<select id="fralc"><option value="mes"${R.k === 'mes' ? ' selected' : ''}>Mes elegido arriba (${esc(nombreMes(A.mes))})</option>${sems.map(([k, t]) => `<option value="${k}"${R.k === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
+  const cab = `<div class="hdr"><h2>Relevos · ${esc(R.tit)}</h2><div class="rowacts"><button class="btn" data-a="formRelevo">Registrar relevo</button><button class="btn" data-a="copiarRelevos">Copiar para Excel</button><button class="btn p" data-a="pdfRelevos">Descargar informe PDF</button></div></div>
+  <p class="small muted">Cuando un chofer reemplaza a otro, lo registra en la app con "Iniciar relevo". Mientras dura el relevo, lo que se carga en ese vehículo queda a nombre de quien maneja.</p>
+  <div class="filters"><div><label for="fralc">Período del informe</label>${sel}</div><div><label for="fveh">Vehículo</label>${selVeh('fveh', A.f.veh)}</div></div>`;
+  if (!R.l) { cargarRelSem(R); return cab + '<p class="empty">Cargando los relevos del semestre…</p>'; }
+  const l = relevosDe(R), S = resumenRelevos(l), abiertos = l.filter(r => !r.fin);
+  const lista = (s) => [...s].map(esc).join(', ');
+  return cab + `<div class="kpis"><div class="kpi"><span class="small muted">Relevos</span><b>${nf(l.length)}</b><span class="small muted">${abiertos.length ? abiertos.length + ' en curso' : 'todos terminados'}</span></div><div class="kpi"><span class="small muted">Horas de relevo</span><b>${nf(S.horas, 1)}</b></div><div class="kpi"><span class="small muted">Choferes relevados</span><b>${S.relevados.length}</b></div><div class="kpi"><span class="small muted">Vehículos usados</span><b>${S.vehiculos.length}</b></div></div>
+  ${l.length ? `<div class="cols"><div class="box"><h3>Quiénes fueron relevados</h3><div class="scroll"><table><thead><tr><th>Chofer relevado</th><th class="n">Veces</th><th class="n">Horas</th><th>Lo relevaron</th></tr></thead><tbody>${S.relevados.map(x => `<tr><td><strong>${esc(x.nombre)}</strong></td><td class="n">${x.n}</td><td class="n">${nf(x.h, 1)}</td><td class="small">${lista(x.otros)}</td></tr>`).join('')}</tbody></table></div></div>
+  <div class="box"><h3>Quiénes hicieron los relevos</h3><div class="scroll"><table><thead><tr><th>Chofer que relevó</th><th class="n">Veces</th><th class="n">Horas</th><th>Reemplazó a</th></tr></thead><tbody>${S.relevantes.map(x => `<tr><td><strong>${esc(x.nombre)}</strong></td><td class="n">${x.n}</td><td class="n">${nf(x.h, 1)}</td><td class="small">${lista(x.otros)}</td></tr>`).join('')}</tbody></table></div></div></div>
+  <div class="box"><h3>Vehículos utilizados</h3><div class="scroll"><table><thead><tr><th>Patente</th><th>Vehículo</th><th class="n">Relevos</th><th class="n">Horas</th><th class="n">Km</th><th>Choferes que lo manejaron</th></tr></thead><tbody>${S.vehiculos.map(x => `<tr><td>${PLATE(x.pat)}</td><td>${esc(x.mod)}</td><td class="n">${x.n}</td><td class="n">${nf(x.h, 1)}</td><td class="n">${x.km ? nf(x.km) : '—'}</td><td class="small">${lista(x.ch)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+  <div class="scroll"><table class="stack"><thead><tr><th>N°</th><th>Inicio</th><th>Fin</th><th>Vehículo</th><th>Chofer que relevó</th><th>Chofer relevado</th><th>Motivo</th><th class="n">Horas</th><th class="n">Km</th><th>Observaciones</th><th></th></tr></thead><tbody>
+  ${l.slice(0, A.lim).map(r => `<tr><td class="nw">${r.numero}${EDIT(r)}</td><td class="nw">${fFecha(r.inicio)} ${fHora(r.inicio)}</td><td class="nw">${r.fin ? `${diaKey(r.fin) !== diaKey(r.inicio) ? fFecha(r.fin) + ' ' : ''}${fHora(r.fin)}` : '<span class="tag p">en curso</span>'}</td><td>${PLATE(patRel(r))}</td><td><strong>${esc(r.relevante_nombre)}</strong></td><td>${esc(r.relevado_nombre)}</td><td>${esc(r.motivo || '—')}</td><td class="n">${nf(horasRel(r), 1)}</td><td class="n">${kmRel(r) != null ? nf(kmRel(r)) : '—'}</td><td class="small">${esc(r.observaciones || '')}</td><td><div class="rowacts"><button class="btn sm" data-a="formRelevo" data-id="${r.id}">Editar</button><button class="btn sm" data-a="borrarReg" data-tabla="relevos" data-id="${r.id}">Eliminar</button></div></td></tr>`).join('') || '<tr><td class="empty" colspan="11">No hubo relevos en este período.</td></tr>'}
+  </tbody></table></div>${masBtn(l.length)}`;
+}
+function formRelevo(id) {
+  const x = id ? [...(A.per.relevos || []), ...((A.relSem && A.relSem.l) || [])].find(r => String(r.id) === String(id)) : null;
+  const vs = A.cat.vehiculos.map(v => [v.id, `${v.patente} · ${v.modelo}${v.chofer_nombre ? ' (' + v.chofer_nombre + ')' : ''}`]);
+  formModal(x ? 'Editar relevo N° ' + x.numero : 'Registrar relevo', [{ k: 'vehiculo_id', label: 'Vehículo que se usó', type: 'select', opts: vs, full: 1 }, { k: 'relevante_nombre', label: 'Chofer que relevó (nombre y apellido)', req: 1 }, { k: 'relevado_nombre', label: 'Chofer relevado (nombre y apellido)', req: 1 }, { k: 'motivo', label: 'Motivo', type: 'select', opts: REL_MOTIVOS.map(m => [m, m]), def: 'Enfermedad' }, { k: 'inicio', label: 'Inicio', type: 'datetime-local' }, { k: 'fin', label: 'Fin (vacío = en curso)', type: 'datetime-local' }, { k: 'odo_ini', label: 'Odómetro al inicio', type: 'number' }, { k: 'odo_fin', label: 'Odómetro al final', type: 'number' }, { k: 'observaciones', label: 'Observaciones', type: 'textarea' }],
+    x || { vehiculo_id: (A.cat.vehiculos[0] || {}).id, inicio: new Date().toISOString() }, async o => {
+      if (normNom(o.relevante_nombre) === normNom(o.relevado_nombre)) throw new Error('El chofer que relevó y el relevado tienen que ser distintos.');
+      if (!o.inicio) throw new Error('Falta la fecha y hora de inicio.');
+      if (o.fin && o.fin < o.inicio) throw new Error('El fin no puede ser anterior al inicio.');
+      if (o.odo_fin != null && o.odo_ini != null && o.odo_fin < o.odo_ini) throw new Error('El odómetro final no puede ser menor al inicial.');
+      const busca = n => (A.cat.vehiculos.find(v => normNom(v.chofer_nombre) === normNom(n)) || {}).id || null;
+      await A.db.guardar('relevos', { ...(x ? { id: x.id } : {}), ...o, relevante_vehiculo_id: busca(o.relevante_nombre), relevado_vehiculo_id: busca(o.relevado_nombre) });
+      A.relSem = null;
+    }, true);
+}
+
 function pFuera() {
   const D = A.per, fv = x => !A.f.veh || x.vehiculo_id === A.f.veh;
   const st = Object.values(stats(D)).filter(o => (o.gap || o.usos || o.cfuera) && (!A.f.veh || o.v.id === A.f.veh));
@@ -435,7 +493,7 @@ function pInf() {
     <div class="form-grid"><label class="field"><span>Desde</span><input type="date" id="idesde" value="${diaKey(d)}"></label><label class="field"><span>Hasta</span><input type="date" id="ihasta" value="${diaKey(h)}"></label>
     <label class="field full"><span>Vehículo</span>${selVeh('iveh', '')}</label></div>
     <p class="small muted" style="margin:4px 0">Secciones</p>
-    ${[['res', 'Resumen y alertas', 1], ['chk', 'Checks pre-uso (puntos que no cumplen y service)', 1], ['nov', 'Novedades y emergencias', 1], ['fuera', 'Fuera de turno (km detectados y usos declarados)', 1], ['adic', 'Viajes adicionales (por cliente y detalle)', 1], ['cha', 'Charlas de seguridad y asistencia', 1], ['km', 'Km por vehículo (odómetro, vales, fuera de turno)', 1], ['vch', 'Vales y horas por chofer', 1], ['comb', 'Combustible, consumo y precio por litro de cada carga', 1], ['liq', 'Liquidación Arauco', 1], ['serv', 'Servicios fijos', 1], ['dv', 'Detalle de todos los vales', 0], ['dt', 'Detalle de todos los turnos', 0], ['dc', 'Detalle de cargas de combustible', 0]].map(([k, l, on]) => `<label class="chk"><input type="checkbox" data-sec="${k}" ${on ? 'checked' : ''}> ${l}</label>`).join('')}
+    ${[['res', 'Resumen y alertas', 1], ['chk', 'Checks pre-uso (puntos que no cumplen y service)', 1], ['nov', 'Novedades y emergencias', 1], ['fuera', 'Fuera de turno (km detectados y usos declarados)', 1], ['adic', 'Viajes adicionales (por cliente y detalle)', 1], ['rel', 'Relevos de choferes', 1], ['cha', 'Charlas de seguridad y asistencia', 1], ['km', 'Km por vehículo (odómetro, vales, fuera de turno)', 1], ['vch', 'Vales y horas por chofer', 1], ['comb', 'Combustible, consumo y precio por litro de cada carga', 1], ['liq', 'Liquidación Arauco', 1], ['serv', 'Servicios fijos', 1], ['dv', 'Detalle de todos los vales', 0], ['dt', 'Detalle de todos los turnos', 0], ['dc', 'Detalle de cargas de combustible', 0]].map(([k, l, on]) => `<label class="chk"><input type="checkbox" data-sec="${k}" ${on ? 'checked' : ''}> ${l}</label>`).join('')}
     <button class="btn p" style="margin-top:12px" data-a="pdfGeneral">Generar PDF</button></div>
   <div><div class="box"><h3>Informe de un viaje</h3><p class="small muted">También podés generarlo desde la lista de Vales, con el botón PDF de cada fila.</p>
     <label class="field"><span>Número de vale</span><input id="ivale" inputmode="numeric" placeholder="Ej.: 1052"></label><button class="btn p" data-a="pdfValeN">Generar PDF del viaje</button></div>
@@ -529,6 +587,9 @@ function guardarTarCampos() {
   if (JSON.stringify(t) !== JSON.stringify(L[0])) A.tarEdit = t;
 }
 const accPanel = {
+  formRelevo: d => formRelevo(d.id),
+  pdfRelevos: () => { const R = relevosAlcance(); if (R.l) pdfRelevos(R); },
+  copiarRelevos: () => { const R = relevosAlcance(); if (!R.l) return; copiar(['N°\tInicio\tFin\tHoras\tPatente\tVehículo\tChofer que relevó\tChofer relevado\tMotivo\tKm\tObservaciones', ...relevosDe(R).map(r => [r.numero, fFechaL(r.inicio) + ' ' + fHora(r.inicio), r.fin ? fFechaL(r.fin) + ' ' + fHora(r.fin) : 'en curso', nf(horasRel(r), 1), patRel(r), r.vehiculo_modelo || V(r.vehiculo_id).modelo, r.relevante_nombre, r.relevado_nombre, r.motivo, kmRel(r) ?? '', (r.observaciones || '').replace(/\s+/g, ' ')].join('\t'))].join('\n')); },
   datosChofer: d => abrirDatosChofer(d.id),
   asignarVale: d => {
     const v = A.per.vales.find(x => String(x.id) === String(d.id)); if (!v) return;
@@ -663,9 +724,9 @@ const accPanel = {
   editCarga: d => { const c = A.per.cargas.find(x => x.id === d.id); formModal('Editar carga de combustible', [{ k: 'hora', label: 'Fecha y hora', type: 'datetime-local' }, { k: 'estacion', label: 'Estación' }, { k: 'litros', label: 'Litros', type: 'number', step: '0.01', req: 1 }, { k: 'precio_litro', label: 'Precio por litro ($)', type: 'number', step: '0.01', req: 1 }, { k: 'odometro', label: 'Km del tablero', type: 'number' }], { ...c, precio_litro: c.precio_litro ?? (c.litros ? Math.round(c.importe / c.litros * 100) / 100 : null) }, o => { if (!(o.litros > 0)) throw new Error('Los litros tienen que ser mayores a cero.'); if (!(o.precio_litro >= 100 && o.precio_litro < 10000)) throw new Error('Revisá el precio por litro (por ejemplo 2695, sin puntos).'); return A.db.guardar('cargas', { id: c.id, ...o, importe: Math.round(o.litros * o.precio_litro * 100) / 100 }); }, true); },
   editCheck: d => { const c = A.per.checks.find(x => x.id === d.id); formModal('Editar check pre-uso', [{ k: 'turno_laboral', label: 'Turno laboral' }, { k: 'km', label: 'Km', type: 'number' }, { k: 'km_service', label: 'Km del último service', type: 'number' }, { k: 'km_proximo_service', label: 'Próximo service (km)', type: 'number' }, { k: 'observaciones', label: 'Observaciones', type: 'textarea' }], c, o => A.db.guardar('checks', { id: c.id, ...o }), true); },
   borrarReg: d => {
-    const N = { turnos: 'el turno (y su check pre-uso)', vales: 'el vale N° ' + d.id, cargas: 'la carga de combustible', checks: 'el check pre-uso', novedades: 'la novedad', usos: 'el uso fuera de turno', adicionales: 'el viaje adicional', charlas: 'la charla y toda su asistencia' }[d.tabla];
+    const N = { turnos: 'el turno (y su check pre-uso)', vales: 'el vale N° ' + d.id, cargas: 'la carga de combustible', checks: 'el check pre-uso', novedades: 'la novedad', usos: 'el uso fuera de turno', adicionales: 'el viaje adicional', relevos: 'el relevo', charlas: 'la charla y toda su asistencia' }[d.tabla];
     modal(`<h3>¿Eliminar ${N}?</h3><p>Se borra definitivamente del sistema y no se puede deshacer.</p><div class="rowacts"><button class="btn" data-cerrar>Cancelar</button><button class="btn p" id="okBorrar" style="background:#d9480f;border-color:#d9480f">Eliminar</button></div>`);
-    $('#okBorrar').onclick = async () => { try { cargando(true, 'Eliminando…'); await A.db.borrar(d.tabla, d.tabla === 'vales' ? Number(d.id) : d.id); cerrarModal(); await cargarPeriodo(true); toast('Eliminado.'); } catch (e) { toast(traducirError(e), 6000); } finally { cargando(false); } };
+    $('#okBorrar').onclick = async () => { try { cargando(true, 'Eliminando…'); await A.db.borrar(d.tabla, d.tabla === 'vales' ? Number(d.id) : d.id); if (d.tabla === 'relevos') A.relSem = null; cerrarModal(); await cargarPeriodo(true); toast('Eliminado.'); } catch (e) { toast(traducirError(e), 6000); } finally { cargando(false); } };
   },
   borrarChofer: d => {
     const v = A.cat.vehiculos.find(x => x.id === d.id);
@@ -701,6 +762,7 @@ document.addEventListener('change', async e => {
     try { cargando(true, 'Subiendo foto…'); const { blob } = await leerFoto(t.files[0]); const path = await A.db.subirFoto('charlas', blob, 'charla'); await A.db.guardar('charlas', { id: c.id, fotos: [...(c.fotos || []), path] }); await cargarPeriodo(true); accPanel.verCharla({ id: c.id }); toast('Foto agregada.'); }
     catch (err) { toast(traducirError(err)); } finally { cargando(false); }
   }
+  else if (t.id === 'fralc') { A.f.ralc = t.value; A.lim = 60; renderPanel(); }
   else if (t.id === 'fcli') { A.f.cli = t.value; A.lim = 60; renderPanel(); }
   else if (t.id === 'fn') { A.f.n = t.value.trim(); renderPanel(); }
   else if (t.id === 'telem') { const v = t.value.trim(); if (v && !/^[\d\s+()-]{6,20}$/.test(v)) { toast('Revisá el teléfono: solo números, espacios y +.'); return; } try { await A.db.guardarConfig('telefono_emergencia', v); A.cat.config.telefono_emergencia = v; toast(v ? 'Teléfono guardado. Los choferes lo ven al marcar una emergencia.' : 'Teléfono borrado.'); } catch (err) { toast(traducirError(err)); } }

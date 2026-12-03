@@ -67,7 +67,7 @@ class SupaDB {
   async periodo(desde, hasta) {
     const q = `and(inicio.gte."${desde}",inicio.lt."${hasta}"),fin.is.null`;
     const ahora = new Date().toISOString();
-    const [turnos, vales, marcas, cargas, revisadas, checks, novedades, usos, adicionales, charlas] = await Promise.all([
+    const [turnos, vales, marcas, cargas, revisadas, checks, novedades, usos, adicionales, charlas, relevos] = await Promise.all([
       this._all(() => this.sb.from('turnos').select('*').or(q).order('inicio')),
       this._all(() => this.sb.from('vales').select('*').or(q).order('inicio')),
       this._all(() => this.sb.from('marcas').select('*').gte('hora', desde).lt('hora', hasta).order('hora')),
@@ -77,14 +77,19 @@ class SupaDB {
       this._all(() => this.sb.from('novedades').select('*').or(`and(hora.gte."${desde}",hora.lt."${hasta}"),revisada.is.null`).order('hora')),
       this._all(() => this.sb.from('usos').select('*').or(q).order('inicio')),
       this._all(() => this.sb.from('adicionales').select('*').or(q).order('inicio')),
-      this._all(() => this.sb.from('charlas').select('*').or(`and(fecha.gte."${desde}",fecha.lt."${hasta}"),fecha.gte."${ahora}"`).order('fecha'))]);
+      this._all(() => this.sb.from('charlas').select('*').or(`and(fecha.gte."${desde}",fecha.lt."${hasta}"),fecha.gte."${ahora}"`).order('fecha')),
+      this._all(() => this.sb.from('relevos').select('*').or(q).order('inicio'))]);
     const ids = charlas.map(c => c.id), asistencias = ids.length ? await this._all(() => this.sb.from('asistencias').select('*').in('charla_id', ids).order('hora')) : [];
-    return { turnos, vales, marcas, cargas, checks, novedades, usos, adicionales, charlas, asistencias, revisadas: revisadas.map(r => r.clave) };
+    return { turnos, vales, marcas, cargas, checks, novedades, usos, adicionales, charlas, asistencias, relevos, revisadas: revisadas.map(r => r.clave) };
   }
+  // Relevos de un rango cualquiera (por ejemplo, un semestre)
+  async relevos(desde, hasta) { return this._all(() => this.sb.from('relevos').select('*').or(`and(inicio.gte."${desde}",inicio.lt."${hasta}"),fin.is.null`).order('inicio')); }
+  async iniciarRelevo(o) { return this._d(await this.sb.from('relevos').insert(o).select().single()); }
+  async terminarRelevo(id, o) { return this._d(await this.sb.from('relevos').update(o).eq('id', id).select().single()); }
   async miEstado(vid) {
     const hoy = new Date(); hoy.setHours(0, 0, 0, 0); const h = hoy.toISOString();
     const s = this.sb;
-    const [turno, cierre, vale, vales, cargas, marcas, ultimoCheck, novedades, uso, ultimoUso, usos, adicional, adicionales] = await Promise.all([
+    const [turno, cierre, vale, vales, cargas, marcas, ultimoCheck, novedades, uso, ultimoUso, usos, adicional, adicionales, relevo, relevos] = await Promise.all([
       s.from('turnos').select('*').eq('vehiculo_id', vid).is('fin', null).maybeSingle(),
       s.from('turnos').select('*').eq('vehiculo_id', vid).not('fin', 'is', null).order('fin', { ascending: false }).limit(1).maybeSingle(),
       s.from('vales').select('*').eq('vehiculo_id', vid).is('fin', null).maybeSingle(),
@@ -97,8 +102,10 @@ class SupaDB {
       s.from('usos').select('*').eq('vehiculo_id', vid).not('fin', 'is', null).order('fin', { ascending: false }).limit(1).maybeSingle(),
       s.from('usos').select('*').eq('vehiculo_id', vid).gte('inicio', h).order('inicio'),
       s.from('adicionales').select('*').eq('vehiculo_id', vid).is('fin', null).maybeSingle(),
-      s.from('adicionales').select('*').eq('vehiculo_id', vid).gte('inicio', h).order('inicio')].map(p => p.then(r => this._d(r))));
-    return { turno, cierre, vale, ultimoCheck, uso, ultimoUso, adicional, hoy: { vales, cargas, marcas, novedades, usos, adicionales } };
+      s.from('adicionales').select('*').eq('vehiculo_id', vid).gte('inicio', h).order('inicio'),
+      s.from('relevos').select('*').eq('vehiculo_id', vid).is('fin', null).maybeSingle(),
+      s.from('relevos').select('*').eq('vehiculo_id', vid).gte('inicio', h).order('inicio')].map(p => p.then(r => this._d(r))));
+    return { turno, cierre, vale, ultimoCheck, uso, ultimoUso, adicional, relevo, hoy: { vales, cargas, marcas, novedades, usos, adicionales, relevos } };
   }
   async valesDeTurno(turnoId) { return this._d(await this.sb.from('vales').select('*').eq('turno_id', turnoId).order('inicio')); }
   async abrirTurno(o) {
@@ -159,7 +166,7 @@ class SupaDB {
   }
   onCambios(cb) {
     const ch = this.sb.channel('gt-cambios');
-    ['turnos', 'vales', 'cargas', 'marcas', 'checks', 'novedades', 'usos', 'adicionales', 'charlas', 'asistencias'].forEach(t => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb(t)));
+    ['turnos', 'vales', 'cargas', 'marcas', 'checks', 'novedades', 'usos', 'adicionales', 'charlas', 'asistencias', 'relevos'].forEach(t => ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, () => cb(t)));
     ch.subscribe();
   }
   async revisar(clave) { this._d(await this.sb.from('alertas_revisadas').upsert({ clave })); }
@@ -305,6 +312,19 @@ function demoFoto(tipo) {
   return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 320 240"><rect width="320" height="240" fill="${dark ? '#1b2130' : '#fffdf4'}"/>${tx}${sign}</svg>`);
 }
 
+const normNom = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+// Relevos de ejemplo: algunos días un chofer reemplaza a otro
+function demoRelevos(S) {
+  const vs = S.vehiculos.filter(v => v.activo !== false), out = [], MOT = ['Enfermedad', 'Franco', 'Trámite personal', 'Vacaciones', 'Licencia'];
+  const ext = ['Héctor Giménez', 'Raúl Sosa'];
+  [[3, 0, 4, 6, 9], [9, 2, 1, 14, 7], [16, 5, 7, 5, 11], [24, 1, 0, 13, 6], [41, 3, 6, 6, 10], [58, 7, 2, 15, 5], [75, 4, -1, 6, 12], [96, 6, -2, 14, 8], [130, 0, 3, 5, 9]].forEach(([d, a, b, h, dur], i) => {
+    const v = vs[a % vs.length], rel = b >= 0 ? vs[b % vs.length] : null, ini = new Date(); ini.setDate(ini.getDate() - d); ini.setHours(h, 10 * (i % 5), 0, 0);
+    const fin = new Date(ini.getTime() + dur * 36e5), odo = 80000 + i * 3713;
+    out.push({ id: 'rel-' + uid(), numero: i + 1, vehiculo_id: v.id, patente: v.patente, vehiculo_modelo: v.modelo, relevante_nombre: rel ? rel.chofer_nombre : ext[-b - 1], relevante_vehiculo_id: rel ? rel.id : null, relevado_nombre: v.chofer_nombre, relevado_vehiculo_id: v.id, motivo: MOT[i % MOT.length], observaciones: i % 3 === 1 ? 'Cubrió los servicios de la mañana' : '', inicio: ini.toISOString(), fin: fin.toISOString(), odo_ini: odo, odo_fin: odo + 60 + i * 17, lat_ini: null, lng_ini: null, lat_fin: null, lng_fin: null, chofer_id: 'u-' + v.id, editado: null });
+  });
+  return out.sort((x, y) => x.inicio.localeCompare(y.inicio)).map((r, i) => ({ ...r, numero: i + 1 }));
+}
+
 class DemoDB {
   constructor() {
     this.demo = true; this.k = 'gtflota-demo-v1'; this.ks = 'gtflota-demo-sesion'; this.cbU = []; this.cbC = [];
@@ -314,12 +334,13 @@ class DemoDB {
     if (!this.s.usos) this.s.usos = demoUsos(this.s);
     if (!this.s.adicionales) this.s.adicionales = demoAdicionales(this.s);
     if (!this.s.charlas) { const c = demoCharlas(this.s); this.s.charlas = c.charlas; this.s.asistencias = c.asistencias; }
+    if (!this.s.relevos) this.s.relevos = demoRelevos(this.s);
     this._initPos(); this._save();
     setInterval(() => this._tick(), 5000);
   }
   _save() { try { localStorage.setItem(this.k, JSON.stringify(this.s)); } catch (e) { } }
   _emit() { this.cbC.forEach(f => f()); }
-  reiniciar() { this.s = demoSeed(); this.s.novedades = demoNovedades(this.s); this.s.usos = demoUsos(this.s); this.s.adicionales = demoAdicionales(this.s); const dc = demoCharlas(this.s); this.s.charlas = dc.charlas; this.s.asistencias = dc.asistencias; this._initPos(); this._save(); }
+  reiniciar() { this.s = demoSeed(); this.s.novedades = demoNovedades(this.s); this.s.usos = demoUsos(this.s); this.s.adicionales = demoAdicionales(this.s); const dc = demoCharlas(this.s); this.s.charlas = dc.charlas; this.s.asistencias = dc.asistencias; this.s.relevos = demoRelevos(this.s); this._initPos(); this._save(); }
   _initPos() {
     const S = this.s; S.ubic = S.ubic || {}; S.pos = S.pos || {};
     S.turnos.filter(t => !t.fin).forEach((t, i) => {
@@ -366,15 +387,31 @@ class DemoDB {
   }
   async periodo(desde, hasta) {
     const S = this.s, en = x => x >= desde && x < hasta;
-    return clone({ turnos: S.turnos.filter(t => en(t.inicio) || !t.fin), vales: S.vales.filter(v => en(v.inicio) || !v.fin), marcas: S.marcas.filter(m => en(m.hora)), cargas: S.cargas.filter(c => en(c.hora)), checks: S.checks.filter(c => en(c.hora)), novedades: S.novedades.filter(n => en(n.hora) || !n.revisada), usos: S.usos.filter(u => en(u.inicio) || !u.fin), adicionales: S.adicionales.filter(x => en(x.inicio) || !x.fin), charlas: S.charlas.filter(c => en(c.fecha) || c.fecha >= new Date().toISOString()), asistencias: S.asistencias.filter(a => S.charlas.some(c => c.id === a.charla_id && (en(c.fecha) || c.fecha >= new Date().toISOString()))), revisadas: S.revisadas });
+    return clone({ turnos: S.turnos.filter(t => en(t.inicio) || !t.fin), vales: S.vales.filter(v => en(v.inicio) || !v.fin), marcas: S.marcas.filter(m => en(m.hora)), cargas: S.cargas.filter(c => en(c.hora)), checks: S.checks.filter(c => en(c.hora)), novedades: S.novedades.filter(n => en(n.hora) || !n.revisada), usos: S.usos.filter(u => en(u.inicio) || !u.fin), adicionales: S.adicionales.filter(x => en(x.inicio) || !x.fin), charlas: S.charlas.filter(c => en(c.fecha) || c.fecha >= new Date().toISOString()), asistencias: S.asistencias.filter(a => S.charlas.some(c => c.id === a.charla_id && (en(c.fecha) || c.fecha >= new Date().toISOString()))), revisadas: S.revisadas , relevos: S.relevos.filter(r => en(r.inicio) || !r.fin)});
+  }
+  // Nombre de quien maneja: el del relevo abierto, si hay uno; si no, el chofer del vehículo
+  _nombre(vid) { const r = (this.s.relevos || []).find(x => x.vehiculo_id === vid && !x.fin); return r ? r.relevante_nombre : (this.s.vehiculos.find(v => v.id === vid) || {}).chofer_nombre; }
+  async relevos(desde, hasta) { return clone(this.s.relevos.filter(r => (r.inicio >= desde && r.inicio < hasta) || !r.fin)); }
+  async iniciarRelevo(o) {
+    const S = this.s, v = S.vehiculos.find(x => x.id === o.vehiculo_id);
+    if (S.relevos.some(r => r.vehiculo_id === o.vehiculo_id && !r.fin)) throw new Error('Ya hay un relevo en curso en este vehículo.');
+    if (normNom(o.relevante_nombre) === normNom(o.relevado_nombre)) throw new Error('El chofer que releva y el relevado tienen que ser distintos.');
+    S.nRelevo = (S.nRelevo || S.relevos.length) + 1;
+    const r = { id: 'rel-' + uid(), numero: S.nRelevo, patente: v.patente, vehiculo_modelo: v.modelo, inicio: new Date().toISOString(), fin: null, odo_fin: null, lat_fin: null, lng_fin: null, motivo: '', observaciones: '', editado: null, chofer_id: 'u-' + o.vehiculo_id, ...o, relevante_nombre: o.relevante_nombre.trim(), relevado_nombre: o.relevado_nombre.trim() };
+    S.relevos.push(r); this._save(); this._emit(); return clone(r);
+  }
+  async terminarRelevo(id, o) {
+    const r = this.s.relevos.find(x => x.id === id); if (!r || r.fin) throw new Error('Este relevo ya terminó.');
+    if (o.odo_fin != null && r.odo_ini != null && o.odo_fin < r.odo_ini) throw new Error('El kilometraje final no puede ser menor al inicial.');
+    Object.assign(r, o, { fin: new Date().toISOString() }); this._save(); this._emit(); return clone(r);
   }
   async miEstado(vid) {
     const S = this.s, h = new Date(); h.setHours(0, 0, 0, 0); const hi = h.toISOString();
     const cerr = S.turnos.filter(t => t.vehiculo_id === vid && t.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop() || null;
     const uc = S.checks.filter(c => c.vehiculo_id === vid).sort((a, b) => a.hora.localeCompare(b.hora)).pop() || null;
     const uUso = (S.usos || []).filter(u => u.vehiculo_id === vid && u.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop() || null;
-    return clone({ turno: S.turnos.find(t => t.vehiculo_id === vid && !t.fin) || null, cierre: cerr, uso: S.usos.find(u => u.vehiculo_id === vid && !u.fin) || null, ultimoUso: uUso, adicional: S.adicionales.find(x => x.vehiculo_id === vid && !x.fin) || null, vale: S.vales.find(v => v.vehiculo_id === vid && !v.fin) || null, ultimoCheck: uc,
-      hoy: { vales: S.vales.filter(v => v.vehiculo_id === vid && v.inicio >= hi), cargas: S.cargas.filter(c => c.vehiculo_id === vid && c.hora >= hi), marcas: S.marcas.filter(m => m.vehiculo_id === vid && m.hora >= hi), novedades: S.novedades.filter(n => n.vehiculo_id === vid && n.hora >= hi), usos: S.usos.filter(u => u.vehiculo_id === vid && u.inicio >= hi), adicionales: S.adicionales.filter(x => x.vehiculo_id === vid && x.inicio >= hi) } });
+    return clone({ turno: S.turnos.find(t => t.vehiculo_id === vid && !t.fin) || null, cierre: cerr, uso: S.usos.find(u => u.vehiculo_id === vid && !u.fin) || null, ultimoUso: uUso, adicional: S.adicionales.find(x => x.vehiculo_id === vid && !x.fin) || null, relevo: S.relevos.find(x => x.vehiculo_id === vid && !x.fin) || null, vale: S.vales.find(v => v.vehiculo_id === vid && !v.fin) || null, ultimoCheck: uc,
+      hoy: { vales: S.vales.filter(v => v.vehiculo_id === vid && v.inicio >= hi), cargas: S.cargas.filter(c => c.vehiculo_id === vid && c.hora >= hi), marcas: S.marcas.filter(m => m.vehiculo_id === vid && m.hora >= hi), novedades: S.novedades.filter(n => n.vehiculo_id === vid && n.hora >= hi), usos: S.usos.filter(u => u.vehiculo_id === vid && u.inicio >= hi), adicionales: S.adicionales.filter(x => x.vehiculo_id === vid && x.inicio >= hi), relevos: S.relevos.filter(x => x.vehiculo_id === vid && x.inicio >= hi) } });
   }
   async valesDeTurno(id) { return clone(this.s.vales.filter(v => v.turno_id === id)); }
   async abrirTurno(o) {
@@ -384,7 +421,7 @@ class DemoDB {
     const uu = Math.max(-1, ...(S.usos || []).filter(u => u.vehiculo_id === o.vehiculo_id && u.fin).map(u => u.odo_fin)); if (uu >= 0 && o.odo_ini < uu) throw new Error(`El kilometraje (${o.odo_ini}) no puede ser menor al del último uso fuera de turno (${uu}).`);
     const u = S.turnos.filter(t => t.vehiculo_id === o.vehiculo_id && t.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop();
     if (u && o.odo_ini < u.odo_fin) throw new Error(`El kilometraje (${o.odo_ini}) no puede ser menor al del último cierre (${u.odo_fin}).`);
-    const { check, ...resto } = o, nom = (S.vehiculos.find(v => v.id === o.vehiculo_id) || {}).chofer_nombre;
+    const { check, ...resto } = o, nom = this._nombre(o.vehiculo_id);
     const t = { id: 'tur-' + uid(), inicio: new Date().toISOString(), fin: null, odo_fin: null, foto_fin: null, ...resto, chofer_nombre: nom, gap: u ? o.odo_ini - u.odo_fin : 0 };
     S.turnos.push(t);
     if (check) { const items = check.items || {}; S.checks.push({ id: 'chk-' + uid(), turno_id: t.id, vehiculo_id: o.vehiculo_id, chofer_id: o.chofer_id, chofer_nombre: nom, hora: t.inicio, turno_laboral: check.turno_laboral || '', km: o.odo_ini, km_service: check.km_service ? Number(check.km_service) : null, km_proximo_service: check.km_proximo_service ? Number(check.km_proximo_service) : null, items, no_cumple: Object.values(items).filter(x => x === false).length, observaciones: check.observaciones || '', foto: check.foto || null }); }
@@ -401,15 +438,15 @@ class DemoDB {
     if (o.tramo_libre) o = { ...o, km: 0, recorrido_id: null, tipo: 'km' };
     if (this.s.vales.some(v => v.vehiculo_id === o.vehiculo_id && !v.fin)) throw new Error('Ya hay un viaje en curso para este vehículo.');
     if ((this.s.adicionales || []).some(x => x.vehiculo_id === o.vehiculo_id && !x.fin)) throw new Error('Hay un viaje adicional en curso. Finalizalo antes de empezar otro viaje.');
-    const v = { id: this.s.nVale++, inicio: new Date().toISOString(), fin: null, foto: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o };
+    const v = { id: this.s.nVale++, inicio: new Date().toISOString(), fin: null, foto: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: this._nombre(o.vehiculo_id), ...o };
     this.s.vales.push(v); this._save(); this._emit(); return clone(v);
   }
   async finalizarVale(id, o) { const v = this.s.vales.find(v => v.id === id); Object.assign(v, o); this._save(); this._emit(); return clone(v); }
-  async marcar(o) { const m = { id: 'mar-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o }; this.s.marcas.push(m); this._save(); this._emit(); return clone(m); }
-  async cargar(o) { if (o.precio_litro != null) o = { ...o, importe: Math.round(o.litros * o.precio_litro * 100) / 100 }; const c = { id: 'car-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o }; this.s.cargas.push(c); this._save(); this._emit(); return clone(c); }
+  async marcar(o) { const m = { id: 'mar-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: this._nombre(o.vehiculo_id), ...o }; this.s.marcas.push(m); this._save(); this._emit(); return clone(m); }
+  async cargar(o) { if (o.precio_litro != null) o = { ...o, importe: Math.round(o.litros * o.precio_litro * 100) / 100 }; const c = { id: 'car-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: this._nombre(o.vehiculo_id), ...o }; this.s.cargas.push(c); this._save(); this._emit(); return clone(c); }
   async novedad(o) {
     const S = this.s, tu = S.turnos.find(t => t.vehiculo_id === o.vehiculo_id && !t.fin);
-    const n = { id: 'nov-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (S.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, turno_id: tu ? tu.id : null, revisada: null, nota_admin: '', editado: null, fotos: [], ...o };
+    const n = { id: 'nov-' + uid(), hora: new Date().toISOString(), chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: this._nombre(o.vehiculo_id), turno_id: tu ? tu.id : null, revisada: null, nota_admin: '', editado: null, fotos: [], ...o };
     S.novedades.push(n); this._save(); this._emit(); return clone(n);
   }
   async frecuentes(vid) { const d = new Date(Date.now() - 45 * 864e5).toISOString(), c = {}; this.s.vales.filter(v => v.vehiculo_id === vid && v.inicio >= d && v.recorrido_id).forEach(v => c[v.recorrido_id] = (c[v.recorrido_id] || 0) + 1); return Object.entries(c).sort((a, b) => b[1] - a[1]).map(x => x[0]); }
@@ -426,7 +463,7 @@ class DemoDB {
     if (ahora < ini - 36e5) throw new Error('La asistencia se registra el día de la charla, desde una hora antes del inicio.');
     if (ahora > ini + c.duracion_min * 6e4 + 6 * 36e5) throw new Error('El registro de asistencia de esta charla ya cerró. Avisale a administración.');
     if (S.asistencias.some(a => a.charla_id === o.charla_id && a.vehiculo_id === o.vehiculo_id)) throw new Error('Ya registraste tu asistencia a esta charla.');
-    const a = { id: 'asi-' + uid(), hora: new Date().toISOString(), origen: 'chofer', observaciones: '', chofer_nombre: (S.vehiculos.find(v => v.id === o.vehiculo_id) || {}).chofer_nombre, ...o };
+    const a = { id: 'asi-' + uid(), hora: new Date().toISOString(), origen: 'chofer', observaciones: '', chofer_nombre: this._nombre(o.vehiculo_id), ...o };
     S.asistencias.push(a); this._save(); this._emit(); return clone(a);
   }
   async clientesAdicionales() { return [...new Set(this.s.adicionales.slice().reverse().map(x => x.cliente))]; }
@@ -437,7 +474,7 @@ class DemoDB {
     if (S.adicionales.some(x => x.vehiculo_id === o.vehiculo_id && !x.fin)) throw new Error('Ya hay un viaje adicional en curso.');
     if (o.odo_ini < tu.odo_ini) throw new Error(`El kilometraje (${o.odo_ini}) no puede ser menor al del inicio del turno (${tu.odo_ini}).`);
     S.nAdic = (S.nAdic || S.adicionales.length) + 1;
-    const x = { id: 'adi-' + uid(), numero: S.nAdic, turno_id: tu.id, inicio: new Date().toISOString(), fin: null, odo_fin: null, fotos: [], observaciones: '', pasajeros: [], editado: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (S.vehiculos.find(v => v.id === o.vehiculo_id) || {}).chofer_nombre, ...o };
+    const x = { id: 'adi-' + uid(), numero: S.nAdic, turno_id: tu.id, inicio: new Date().toISOString(), fin: null, odo_fin: null, fotos: [], observaciones: '', pasajeros: [], editado: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: this._nombre(o.vehiculo_id), ...o };
     S.adicionales.push(x); this._save(); this._emit(); return clone(x);
   }
   async finalizarAdicional(id, o) {
@@ -451,7 +488,7 @@ class DemoDB {
     if (S.turnos.some(t => t.vehiculo_id === o.vehiculo_id && !t.fin)) throw new Error('Hay un turno abierto en este vehículo. El uso fuera de turno se registra con el turno cerrado.');
     if (S.usos.some(u => u.vehiculo_id === o.vehiculo_id && !u.fin)) throw new Error('Ya hay un uso fuera de turno en curso.');
     const ult = this._ultimoOdo(o.vehiculo_id); if (ult >= 0 && o.odo_ini < ult) throw new Error(`El kilometraje (${o.odo_ini}) no puede ser menor al último registrado (${ult}).`);
-    const u = { id: 'uso-' + uid(), inicio: new Date().toISOString(), fin: null, odo_fin: null, fotos: [], detalle: '', editado: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: (S.vehiculos.find(x => x.id === o.vehiculo_id) || {}).chofer_nombre, ...o };
+    const u = { id: 'uso-' + uid(), inicio: new Date().toISOString(), fin: null, odo_fin: null, fotos: [], detalle: '', editado: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: this._nombre(o.vehiculo_id), ...o };
     S.usos.push(u); S.ubic[o.vehiculo_id] = { vehiculo_id: o.vehiculo_id, lat: o.lat_ini || DEMO_CENTRO[0], lng: o.lng_ini || DEMO_CENTRO[1], velocidad: 0, precision: 10, actualizado: new Date().toISOString() };
     this._save(); this._emit(); return clone(u);
   }
@@ -494,11 +531,12 @@ class DemoDB {
     const arr = this.s[tabla];
     if (tabla === 'vehiculos' && arr.some(v => v.id !== o.id && normPat(v.patente) === normPat(o.patente))) throw new Error('Ya existe un vehículo con esa patente.');
     if (o.id != null) { const x = arr.find(x => String(x.id) === String(o.id)); if (!x) throw new Error('No se pudo guardar (ya no existe).'); const soloRevision = tabla === 'novedades' && Object.keys(o).every(k => ['id', 'revisada', 'nota_admin'].includes(k));
-      Object.assign(x, o, ['turnos', 'vales', 'cargas', 'marcas', 'checks', 'novedades', 'usos', 'adicionales'].includes(tabla) && !soloRevision ? { editado: new Date().toISOString() } : {}); o = x; }
+      Object.assign(x, o, ['turnos', 'vales', 'cargas', 'marcas', 'checks', 'novedades', 'usos', 'adicionales', 'relevos'].includes(tabla) && !soloRevision ? { editado: new Date().toISOString() } : {}); o = x; }
     else {
       o = { ...o, id: tabla.slice(0, 3) + '-' + uid() };
+      if (tabla === 'relevos') { this.s.nRelevo = (this.s.nRelevo || arr.length) + 1; const v = this.s.vehiculos.find(x => x.id === o.vehiculo_id) || {}; o = { numero: this.s.nRelevo, patente: v.patente, vehiculo_modelo: v.modelo, fin: null, motivo: '', observaciones: '', editado: null, ...o }; }
       if (tabla === 'charlas') { this.s.nCharla = (this.s.nCharla || arr.length) + 1; o = { numero: this.s.nCharla, estado: 'programada', fotos: [], notas: '', descripcion: '', convocados: null, creado: new Date().toISOString(), editado: null, ...o }; }
-      if (tabla === 'asistencias') { if (arr.some(a => a.charla_id === o.charla_id && a.vehiculo_id === o.vehiculo_id)) throw new Error('Ese chofer ya tiene la asistencia registrada.'); o = { hora: new Date().toISOString(), origen: 'admin', observaciones: '', chofer_nombre: (this.s.vehiculos.find(v => v.id === o.vehiculo_id) || {}).chofer_nombre, ...o }; }
+      if (tabla === 'asistencias') { if (arr.some(a => a.charla_id === o.charla_id && a.vehiculo_id === o.vehiculo_id)) throw new Error('Ese chofer ya tiene la asistencia registrada.'); o = { hora: new Date().toISOString(), origen: 'admin', observaciones: '', chofer_nombre: this._nombre(o.vehiculo_id), ...o }; }
       arr.push(o);
     }
     if (tabla === 'turnos') this._gaps(o.vehiculo_id);
@@ -507,7 +545,7 @@ class DemoDB {
   _gaps(vid) { const ts = this.s.turnos.filter(t => t.vehiculo_id === vid).sort((a, b) => a.inicio.localeCompare(b.inicio)); ts.forEach((t, i) => { const p = ts[i - 1]; t.gap = p && p.odo_fin != null ? Math.max(0, t.odo_ini - p.odo_fin) : 0; }); }
   async borrar(tabla, id) {
     const S = this.s, arr = S[tabla], i = arr.findIndex(x => String(x.id) === String(id)); if (i < 0) throw new Error('Ya no existe.');
-    if (tabla === 'vehiculos' && ['turnos', 'vales', 'cargas', 'marcas', 'novedades', 'usos', 'adicionales', 'asistencias'].some(t => S[t].some(x => x.vehiculo_id === id))) throw new Error('No se puede eliminar porque tiene registros asociados (turnos, vales o cargas). Desactivalo en su lugar.');
+    if (tabla === 'vehiculos' && ['turnos', 'vales', 'cargas', 'marcas', 'novedades', 'usos', 'adicionales', 'asistencias', 'relevos'].some(t => (S[t] || []).some(x => x.vehiculo_id === id))) throw new Error('No se puede eliminar porque tiene registros asociados (turnos, vales o cargas). Desactivalo en su lugar.');
     const [x] = arr.splice(i, 1);
     if (tabla === 'charlas') S.asistencias = S.asistencias.filter(a => a.charla_id !== id);
     if (tabla === 'turnos') { S.checks = S.checks.filter(c => c.turno_id !== id); S.novedades.forEach(n => { if (n.turno_id === id) n.turno_id = null; }); (S.adicionales || []).forEach(n => { if (n.turno_id === id) n.turno_id = null; }); S.vales.forEach(v => { if (v.turno_id === id) v.turno_id = null; }); this._gaps(x.vehiculo_id); }
