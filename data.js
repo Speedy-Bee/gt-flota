@@ -142,6 +142,8 @@ class SupaDB {
     return d.signedUrl;
   }
   async registrarDispositivo() { return this._d(await this.sb.rpc('registrar_dispositivo')); }
+  // El chofer carga su foto y su carnet (solo de su vehículo; lo controla el servidor)
+  async actualizarMisDatos(o) { return this._d(await this.sb.rpc('actualizar_mis_datos', { p_foto: o.foto || null, p_frente: o.frente || null, p_dorso: o.dorso || null, p_vence: o.vence || null })); }
   async reportarUbicacion(token, lat, lng, vel, prec) {
     return this._d(await this.sb.rpc('reportar_ubicacion', { p_token: token, p_lat: lat, p_lng: lng, p_vel: vel, p_prec: prec }));
   }
@@ -457,6 +459,12 @@ class DemoDB {
   }
   async subirFoto(vid, blob) { return new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(blob); }); }
   async fotoURL(path) { if (!path) return null; if (path.startsWith('demo:')) return demoFoto(path.slice(5)); return path; }
+  async actualizarMisDatos(o) {
+    const v = this.s.vehiculos.find(x => x.id === o.vehiculo_id); if (!v) throw new Error('Vehículo inexistente.');
+    if (o.foto) v.chofer_foto = o.foto; if (o.frente) v.carnet_frente = o.frente; if (o.dorso) v.carnet_dorso = o.dorso; if (o.vence) v.carnet_vence = o.vence;
+    if (o.frente || o.dorso || o.vence) v.carnet_actualizado = new Date().toISOString();
+    this._save(); this._emit(); return clone(v);
+  }
   async registrarDispositivo() { return 'demo-token'; }
   async reportarUbicacion() { }
   async ubicaciones() { return clone(Object.values(this.s.ubic)); }

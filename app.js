@@ -224,9 +224,30 @@ async function recargarChofer() {
   try { A.est = await A.db.miEstado(A.vid); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [], novedades: [], usos: [], adicionales: [] } }; }
   renderChofer();
 }
-function campoFoto(label, req, key) {
+function campoFoto(label, req, key, cam, actual) {
   key = key || 'foto'; const f = A.tmp[key];
-  return `<div class="field"><span>${label}</span><label class="photo-drop">${f ? `<img src="${f.url}" alt="Foto cargada">` : 'Tocá para sacar o elegir una foto'}<input type="file" accept="image/*" capture="environment" id="${key}" data-key="${key}"></label></div>`;
+  const vista = f ? `<img src="${f.url}" alt="Foto cargada">` : actual ? `<img data-path="${esc(actual)}" alt="Foto guardada"><em class="cambiar">Tocá para cambiarla</em>` : 'Tocá para sacar o elegir una foto';
+  return `<div class="field"><span>${label}</span><label class="photo-drop">${vista}<input type="file" accept="image/*" capture="${cam || 'environment'}" id="${key}" data-key="${key}"></label></div>`;
+}
+// Completa las <img data-path> con la dirección firmada de la foto (sin parpadeo si ya está en caché)
+function fotosRemotas(root) {
+  if (!root || !A.db) return;
+  root.querySelectorAll('img[data-path]').forEach(im => {
+    const p = im.dataset.path, c = A.db.urls && A.db.urls[p];
+    if (c && c.exp > Date.now()) { im.src = c.url; return; }
+    A.db.fotoURL(p).then(u => { if (u) im.src = u; }).catch(() => { });
+  });
+}
+// Vencimiento del carnet de conducir: días que faltan (negativo = vencido)
+function estadoCarnet(v) {
+  if (!v || !v.carnet_vence) return null;
+  const d = Math.floor((new Date(v.carnet_vence + 'T23:59') - Date.now()) / 864e5);
+  return { d, vencido: d < 0, pronto: d >= 0 && d <= 30 };
+}
+const ICO_CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.4"/></svg>';
+function avatarChofer(v, nombre) {
+  const ini = String(nombre || v.chofer_nombre || '?').split(/\s+/).filter(Boolean).map(x => x[0]).slice(0, 2).join('').toUpperCase();
+  return `<span class="avatar">${v.chofer_foto ? `<img data-path="${esc(v.chofer_foto)}" alt="">` : `<b>${esc(ini)}</b>`}</span>`;
 }
 function guardarCampos() { document.querySelectorAll('#pbody input:not([type=file]),#pbody textarea,#pbody select').forEach(el => { if (el.id) A.tmp[el.id] = el.value; }); }
 const tv = id => esc(A.tmp[id] ?? '');
@@ -244,8 +265,10 @@ function renderChofer() {
       ...(((A.mc && A.mc.asistencias) || []).filter(a => diaKey(a.hora) === diaKey(new Date())).map(a => { const c = ((A.mc && A.mc.charlas) || []).find(x => x.id === a.charla_id); return [a.hora, `${fHora(a.hora)} Charla: ${esc(c ? c.tema : '')}`, '<span class="tag ok">Asistencia registrada</span>']; })),
       ...(E.hoy.usos || []).map(x => [x.inicio, `${fHora(x.inicio)} Fuera de turno: ${esc(usoMotivo(x.motivo))}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
       ...(E.hoy.novedades || []).map(x => [x.hora, `${fHora(x.hora)} ${esc(novTipo(x.tipo))}`, x.revisada ? '<span class="tag ok">Vista por administración</span>' : x.emergencia ? '<span class="tag w">Emergencia enviada</span>' : '<span class="tag b">Enviada</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
-    h = `<p style="margin:0 0 6px">Hola, <strong>${esc((v.chofer_nombre || A.perfil.nombre || '').split(' ')[0] || 'chofer')}</strong></p>
+    const nom = v.chofer_nombre || A.perfil.nombre || '', ec = estadoCarnet(v);
+    h = `<button class="yo" data-ch="perfil">${avatarChofer(v, nom)}<i class="yo-cam">${ICO_CAM}</i><span class="yo-t"><span class="yo-hola">Hola, <strong>${esc(nom.split(' ')[0] || 'chofer')}</strong></span><span class="small yo-sub">${v.chofer_foto && v.carnet_frente ? 'Mis datos y carnet' : v.chofer_foto ? 'Cargá tu carnet de conducir' : 'Agregá tu foto y tu carnet'} ›</span></span></button>
     <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(v.patente, true)}<div><strong>${esc(v.modelo)}</strong><div class="small muted">${v.tipo} · ${v.combustible}</div></div></div>`;
+    if (ec && (ec.vencido || ec.pronto)) h += `<button class="vcard carnet-aviso${ec.vencido ? ' mal' : ''}" data-ch="perfil"><strong>${ec.vencido ? 'Tu carnet de conducir está vencido' : `Tu carnet de conducir vence ${ec.d === 0 ? 'hoy' : ec.d === 1 ? 'mañana' : 'en ' + ec.d + ' días'}`}</strong><span class="small">${ec.vencido ? 'Venció' : 'Vence'} el ${fFecha(v.carnet_vence + 'T12:00')}. Cuando lo renueves, cargá la foto nueva acá.</span></button>`;
     const chs = (A.mc && A.mc.charlas) || [], abierta = chs.find(c => estadoCharla(c).e === 'abierta'), prox = chs.find(c => estadoCharla(c).e === 'proxima');
     if (abierta) h += tarjetaCharla(abierta, true);
     else if (prox && new Date(prox.fecha) - Date.now() < 15 * 864e5) h += `<div class="vcard charla-aviso small"><strong>Próxima ${esc((CH_TIPOS[prox.tipo] || 'charla').toLowerCase())}:</strong> ${esc(prox.tema)}<br>${cuandoCharla(prox)}${prox.lugar ? ' · ' + esc(prox.lugar) : ''}</div>`;
@@ -388,10 +411,22 @@ function renderChofer() {
     <div class="fotos-nov">${fts.filter((k, i) => A.tmp[k] || i === nf_).map((k, i) => campoFoto(i ? 'Otra foto (opcional)' : 'Foto del daño o de lo que pasó (opcional)', 0, k)).join('')}</div>
     <button class="big-btn${em ? ' sos' : ''}" data-ch="guardarNov" ${A.tmp.nt && typeof A.tmp.emer === 'boolean' ? '' : 'disabled'}>${em ? 'Enviar emergencia' : 'Guardar novedad'}</button>
     <p class="small muted">Se guarda la hora y la ubicación del momento.</p>`;
+  } else if (p === 'perfil') {
+    const ec = estadoCarnet(v);
+    h = `${back}<div class="perfil-top">${avatarChofer(v)}<div><h3 style="margin:0">Mis datos</h3><div class="small muted">${esc(v.chofer_nombre)} · ${esc(v.patente)}</div></div></div>
+    <p class="small muted">Tu foto y tu carnet de conducir quedan guardados para administración.</p>
+    ${campoFoto('Mi foto: una selfie con la cara bien visible', 0, 'pfoto', 'user', v.chofer_foto)}
+    <h3 style="margin-top:20px">Carnet de conducir</h3>
+    ${campoFoto('Frente del carnet', 0, 'pfrente', 'environment', v.carnet_frente)}
+    ${campoFoto('Dorso del carnet', 0, 'pdorso', 'environment', v.carnet_dorso)}
+    <label class="field"><span>Fecha de vencimiento</span><input id="pvence" type="date" value="${A.tmp.pvence != null ? tv('pvence') : esc(v.carnet_vence || '')}"></label>
+    ${ec ? `<p class="small ${ec.vencido ? 'carnet-mal' : ec.pronto ? 'carnet-pronto' : 'muted'}" style="margin-top:-6px">${ec.vencido ? 'Vencido' : ec.d === 0 ? 'Vence hoy' : `Vence en ${ec.d} días`}${v.carnet_actualizado ? ` · cargado el ${fFecha(v.carnet_actualizado)}` : ''}</p>` : ''}
+    <button class="big-btn" data-ch="guardarPerfil">Guardar</button>`;
   } else if (p === 'ok') {
     h = `<div style="text-align:center;padding-top:50px"><div style="font-size:54px;color:var(--ok)">✓</div><h3>${esc(A.tmp.msg)}</h3><div class="stamp">${esc(A.tmp.det)}</div><button class="big-btn" data-ch="home">Listo</button></div>`;
   } else { A.pant = 'home'; return renderChofer(); }
   $('#pbody').innerHTML = h;
+  fotosRemotas($('#pbody'));
   if (p === 'tFin') prevKm();
 }
 function totalComb() { const lt = parseFloat(A.tmp.clt), pl = parseFloat(A.tmp.cpl); return lt > 0 && pl >= 100 && pl < 10000 ? `Total: ${nf(lt, 2)} L × $ ${nf(pl, 2)} = $ ${nf(lt * pl, 2)}` : ''; }
@@ -405,6 +440,18 @@ function okChofer(msg, det) { A.tmp = { msg, det: det || 'Hora ' + fHora(new Dat
 
 const accChofer = {
   home: () => { irA('home'); recargarChofer(); },
+  perfil: () => irA('perfil'),
+  guardarPerfil: () => {
+    guardarCampos(); const v = V(A.vid), vence = A.tmp.pvence || null, cambiaVence = vence && vence !== (v.carnet_vence || null);
+    if (!A.tmp.pfoto && !A.tmp.pfrente && !A.tmp.pdorso && !cambiaVence) { toast('No cambiaste nada.'); return; }
+    if ((A.tmp.pfrente || A.tmp.pdorso) && !vence) { toast('Poné la fecha de vencimiento del carnet.'); const el = $('#pvence'); if (el) el.focus(); return; }
+    ocupado(async () => {
+      const foto = await subirTmpFoto('chofer', 'pfoto'), frente = await subirTmpFoto('carnet-frente', 'pfrente'), dorso = await subirTmpFoto('carnet-dorso', 'pdorso');
+      await A.db.actualizarMisDatos({ vehiculo_id: A.vid, foto, frente, dorso, vence: cambiaVence ? vence : null });
+      await refrescarCatalogo();
+      okChofer('Datos guardados', [foto && 'foto', (frente || dorso) && 'carnet', cambiaVence && 'vencimiento ' + fFecha(vence + 'T12:00')].filter(Boolean).join(' · '));
+    }, 'Guardando…');
+  },
   check: () => { irA('check'); const uc = A.est.ultimoCheck; A.tmp.items = {}; if (uc) { A.tmp.ksv = uc.km_service ?? ''; A.tmp.kps = uc.km_proximo_service ?? ''; A.tmp.tlab = uc.turno_laboral || ''; } renderChofer(); },
   volverCheck: () => { guardarCampos(); A.pant = 'check'; renderChofer(); window.scrollTo(0, 0); },
   checkOk: () => {

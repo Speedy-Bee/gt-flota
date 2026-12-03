@@ -1,5 +1,5 @@
 {
- "publicado": "2026-12-03 13:35",
+ "publicado": "2026-12-03 14:03",
  "apk": {
   "version": "1.2.4",
   "codigo": 10204,
@@ -8,10 +8,10 @@
   "notas": "Ahora GT Flota se actualiza sola desde la app."
  },
  "web": {
-  "version": "1.2.4",
+  "version": "1.2.5",
   "codigoMin": 10204,
-  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.2.4.zip",
-  "sha256": "427eca151601b820c57e5dc1feb6d07fb28c9bc7a0e7abc293101d1156e17c45",
-  "notas": "Ahora GT Flota se actualiza sola desde la app."
+  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.2.5.zip",
+  "sha256": "938a9651053f799512dabef13d367fa89b38667a6e036114d73d797140a42b47",
+  "notas": "Ahora podés cargar tu foto y tu carnet de conducir: tocá tu nombre en el inicio."
  }
 }

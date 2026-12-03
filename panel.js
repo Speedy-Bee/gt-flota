@@ -71,6 +71,8 @@ function alertas(D) {
   const nsf = Object.values(sf).reduce((p, q) => p + q, 0);
   if (nsf) a.push({ k: 'vf:' + A.mes + ':' + nsf, t: 'foto', tit: `${nsf} vales sin foto firmada`, txt: 'Por chofer: ' + Object.entries(sf).sort((p, q) => q[1] - p[1]).map(([v, k]) => (V(v).chofer_nombre || V(v).patente) + ' ' + k).join(', ') + '.', vf: 1 });
   D.novedades.filter(n => !n.revisada).forEach(n => a.push({ k: 'nov:' + n.id, t: n.emergencia ? 'emer' : 'nov', tit: (n.emergencia ? 'EMERGENCIA: ' : 'Novedad: ') + novTipo(n.tipo), txt: `${fFecha(n.hora)} ${fHora(n.hora)}: ${n.descripcion}`, vid: n.vehiculo_id, nov: n.id, ch: n.chofer_nombre }));
+  // carnet de conducir vencido o por vencer (30 días)
+  A.cat.vehiculos.filter(v => v.activo !== false).forEach(v => { const ec = estadoCarnet(v); if (ec && (ec.vencido || ec.pronto)) a.push({ k: 'carnet:' + v.id + ':' + v.carnet_vence, t: ec.vencido ? 'svc' : 'cons', tit: ec.vencido ? 'Carnet de conducir vencido' : `Carnet de conducir: vence en ${ec.d} día${ec.d === 1 ? '' : 's'}`, txt: `${ec.vencido ? 'Venció' : 'Vence'} el ${fFecha(v.carnet_vence + 'T12:00')}.`, vid: v.id, carnet: v.id }); });
   const ord = { emer: -1, tramo: -.5, svc: 0, nov: 1, check: 1, gap: 2, dif: 3, comb: 4, cons: 5, abierto: 6, foto: 7 };
   return a.filter(x => !D.revisadas.includes(x.k)).sort((p, q) => ord[p.t] - ord[q.t]);
 }
@@ -155,10 +157,11 @@ function renderPanel() {
   $('#mes').value = A.mes;
   const f = { control: pControl, mapa: pMapa, turnos: pTurnos, fuera: pFuera, checks: pChecks, vales: pVales, adic: pAdic, charlas: pCharlas, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfgs: pCfgS }[A.tab];
   $('#pane').innerHTML = f();
+  fotosRemotas($('#pane'));
   if (A.tab === 'mapa') mapaIniciar();
   if (A.tab === 'cfgv') cargarAccesos();
 }
-const alertaHTML = a => `<div class="alert t-${a.t}">${a.vid ? PLATE(V(a.vid).patente) : '<span></span>'}<div><strong>${esc(a.tit)}</strong><p>${esc(a.txt)}${a.vid ? ` <span class="muted">Chofer: ${esc(a.ch || V(a.vid).chofer_nombre || '—')}.</span>` : ''}</p></div><div class="acts">${a.nov ? `<button class="btn sm" data-a="verNov" data-id="${a.nov}">Ver novedad</button>` : ''}${a.check ? `<button class="btn sm" data-a="verCheck" data-id="${a.check}">Ver check</button>` : ''}${a.turno ? `<button class="btn sm" data-a="verTurno" data-id="${a.turno}">Ver turno</button>` : ''}${a.carga ? `<button class="btn sm" data-a="verCarga" data-id="${a.carga}">Ver ticket</button>` : ''}${a.vf ? '<button class="btn sm" data-a="valesSinFoto">Ver vales</button>' : ''}${a.fuera ? '<button class="btn sm" data-go="fuera">Ver fuera de turno</button>' : ''}${a.charla ? `<button class="btn sm" data-a="verCharla" data-id="${a.charla}">Ver asistencia</button>` : ''}${a.asigVale ? `<button class="btn sm p" data-a="asignarVale" data-id="${a.asigVale}">Asignar recorrido</button>` : ''}${a.asigMarca ? `<button class="btn sm p" data-a="asignarMarca" data-id="${a.asigMarca}">Asignar servicio</button>` : ''}<button class="btn sm" data-a="revisar" data-k="${esc(a.k)}">Marcar revisada</button></div></div>`;
+const alertaHTML = a => `<div class="alert t-${a.t}">${a.vid ? PLATE(V(a.vid).patente) : '<span></span>'}<div><strong>${esc(a.tit)}</strong><p>${esc(a.txt)}${a.vid ? ` <span class="muted">Chofer: ${esc(a.ch || V(a.vid).chofer_nombre || '—')}.</span>` : ''}</p></div><div class="acts">${a.nov ? `<button class="btn sm" data-a="verNov" data-id="${a.nov}">Ver novedad</button>` : ''}${a.carnet ? `<button class="btn sm" data-a="datosChofer" data-id="${a.carnet}">Ver carnet</button>` : ''}${a.check ? `<button class="btn sm" data-a="verCheck" data-id="${a.check}">Ver check</button>` : ''}${a.turno ? `<button class="btn sm" data-a="verTurno" data-id="${a.turno}">Ver turno</button>` : ''}${a.carga ? `<button class="btn sm" data-a="verCarga" data-id="${a.carga}">Ver ticket</button>` : ''}${a.vf ? '<button class="btn sm" data-a="valesSinFoto">Ver vales</button>' : ''}${a.fuera ? '<button class="btn sm" data-go="fuera">Ver fuera de turno</button>' : ''}${a.charla ? `<button class="btn sm" data-a="verCharla" data-id="${a.charla}">Ver asistencia</button>` : ''}${a.asigVale ? `<button class="btn sm p" data-a="asignarVale" data-id="${a.asigVale}">Asignar recorrido</button>` : ''}${a.asigMarca ? `<button class="btn sm p" data-a="asignarMarca" data-id="${a.asigMarca}">Asignar servicio</button>` : ''}<button class="btn sm" data-a="revisar" data-k="${esc(a.k)}">Marcar revisada</button></div></div>`;
 
 function pControl() {
   const D = A.per, st = Object.values(stats(D)), al = alertas(D), au = st.filter(o => o.auto);
@@ -440,11 +443,42 @@ function pInf() {
 }
 
 /* ---------- configuración ---------- */
+function tagCarnet(v) {
+  const ec = estadoCarnet(v);
+  if (!v.carnet_frente && !ec) return '<span class="tag g">Sin carnet</span>';
+  if (!ec) return '<span class="tag b">Carnet sin vencimiento</span>';
+  return ec.vencido ? `<span class="tag w">Carnet vencido</span>` : ec.pronto ? `<span class="tag a">Carnet vence ${fFecha(v.carnet_vence + 'T12:00')}</span>` : `<span class="tag ok">Carnet al día</span>`;
+}
+function datosChoferHTML(v) {
+  const caja = (k, tit) => `<div class="dch-foto">${v[k] ? `<button data-a="foto" data-p="${esc(v[k])}" data-t="${esc(tit + ' · ' + v.chofer_nombre)}"><img data-path="${esc(v[k])}" alt="${esc(tit)}"></button>` : `<div class="dch-vacia">Sin foto</div>`}<div class="dch-pie"><strong>${tit}</strong><label class="btn sm">${v[k] ? 'Cambiar' : 'Subir'}<input type="file" accept="image/*" hidden data-dch="${k}"></label></div></div>`;
+  const ec = estadoCarnet(v);
+  return `<h3>${esc(v.chofer_nombre || 'Chofer')} · ${esc(v.patente)}</h3>
+  <div class="dch">${caja('chofer_foto', 'Foto del chofer')}${caja('carnet_frente', 'Carnet: frente')}${caja('carnet_dorso', 'Carnet: dorso')}</div>
+  <div class="form-grid" style="margin-top:12px"><label class="field"><span>Vencimiento del carnet</span><input type="date" id="dchVence" value="${esc(v.carnet_vence || '')}"></label>
+  <div class="field"><span>Estado</span><div style="padding-top:8px">${tagCarnet(v)}${ec ? ` <span class="small muted">${ec.vencido ? 'hace ' + -ec.d + ' días' : 'faltan ' + ec.d + ' días'}</span>` : ''}</div></div></div>
+  ${v.carnet_actualizado ? `<p class="small muted">El chofer lo actualizó el ${fFecha(v.carnet_actualizado)} a las ${fHora(v.carnet_actualizado)}.</p>` : '<p class="small muted">El chofer puede cargar su foto y su carnet desde la app, tocando su nombre en la pantalla de inicio.</p>'}
+  <div class="rowacts"><button class="btn" data-cerrar>Cerrar</button><button class="btn p" id="dchGuardar">Guardar vencimiento</button></div>`;
+}
+function abrirDatosChofer(id) {
+  const v = A.cat.vehiculos.find(x => x.id === id); if (!v) return;
+  modal(datosChoferHTML(v)); fotosRemotas($('#mbody'));
+  const recargar = async () => { A.cat = await A.db.catalogos('admin'); renderPanel(); abrirDatosChofer(id); };
+  $('#mbody').querySelectorAll('input[data-dch]').forEach(inp => inp.onchange = async () => {
+    if (!inp.files[0]) return;
+    try { cargando(true, 'Subiendo foto…'); const { blob } = await leerFoto(inp.files[0]); const path = await A.db.subirFoto(v.id, blob, inp.dataset.dch.replace('_', '-')); await A.db.guardar('vehiculos', { id: v.id, [inp.dataset.dch]: path }); await recargar(); toast('Foto guardada.'); }
+    catch (e) { toast(traducirError(e), 5000); } finally { cargando(false); }
+  });
+  $('#dchGuardar').onclick = async () => {
+    const f = $('#dchVence').value || null;
+    try { cargando(true, 'Guardando…'); await A.db.guardar('vehiculos', { id: v.id, carnet_vence: f }); await recargar(); toast('Vencimiento guardado.'); }
+    catch (e) { toast(traducirError(e), 5000); } finally { cargando(false); }
+  };
+}
 function pCfgV() {
   return `<div class="hdr"><h2>Vehículos y choferes</h2><button class="btn p" data-a="editVeh">Agregar vehículo</button></div>
   <p class="small muted">Cada vehículo tiene un chofer fijo, que entra a la app con la patente y un PIN.</p>
   <div class="scroll"><table class="stack"><thead><tr><th>Patente</th><th>Modelo</th><th>Tipo</th><th>Combustible</th><th class="n">Km/L ref.</th><th>Chofer</th><th>Acceso</th><th>Estado</th><th></th></tr></thead><tbody>
-  ${A.cat.vehiculos.map(v => `<tr><td>${PLATE(v.patente)}</td><td>${esc(v.modelo)}</td><td>${v.tipo}</td><td>${v.combustible}</td><td class="n">${nf(v.consumo_ref, 1)}</td><td>${esc(v.chofer_nombre)}</td><td id="acc-${v.id}"><span class="muted small">…</span></td><td>${v.activo ? '<span class="tag ok">Activo</span>' : '<span class="tag g">Inactivo</span>'}</td><td><div class="rowacts"><button class="btn sm" data-a="editVeh" data-id="${v.id}">Editar</button><button class="btn sm" data-a="pin" data-id="${v.id}">PIN</button><button class="btn sm" data-a="borrarChofer" data-id="${v.id}">Borrar chofer</button><button class="btn sm" data-a="borrarVeh" data-id="${v.id}">Eliminar</button></div></td></tr>`).join('') || '<tr><td class="empty" colspan="9">Todavía no hay vehículos.</td></tr>'}
+  ${A.cat.vehiculos.map(v => `<tr><td>${PLATE(v.patente)}</td><td>${esc(v.modelo)}</td><td>${v.tipo}</td><td>${v.combustible}</td><td class="n">${nf(v.consumo_ref, 1)}</td><td><button class="chofer-cel" data-a="datosChofer" data-id="${v.id}" title="Foto y carnet del chofer">${avatarChofer(v)}<span>${esc(v.chofer_nombre) || '<span class="muted">Sin chofer</span>'}${tagCarnet(v)}</span></button></td><td id="acc-${v.id}"><span class="muted small">…</span></td><td>${v.activo ? '<span class="tag ok">Activo</span>' : '<span class="tag g">Inactivo</span>'}</td><td><div class="rowacts"><button class="btn sm" data-a="editVeh" data-id="${v.id}">Editar</button><button class="btn sm" data-a="pin" data-id="${v.id}">PIN</button><button class="btn sm" data-a="borrarChofer" data-id="${v.id}">Borrar chofer</button><button class="btn sm" data-a="borrarVeh" data-id="${v.id}">Eliminar</button></div></td></tr>`).join('') || '<tr><td class="empty" colspan="9">Todavía no hay vehículos.</td></tr>'}
   </tbody></table></div>`;
 }
 async function cargarAccesos() {
@@ -493,6 +527,7 @@ function guardarTarCampos() {
   if (JSON.stringify(t) !== JSON.stringify(L[0])) A.tarEdit = t;
 }
 const accPanel = {
+  datosChofer: d => abrirDatosChofer(d.id),
   asignarVale: d => {
     const v = A.per.vales.find(x => String(x.id) === String(d.id)); if (!v) return;
     const [o0, d0] = String(v.descripcion).split('→').map(z => z.trim()), recs = A.cat.recorridos.filter(r => r.activo).slice().sort((a, b) => recNombre(a).localeCompare(recNombre(b)));
