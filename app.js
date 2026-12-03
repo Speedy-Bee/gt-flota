@@ -139,7 +139,7 @@ function pantallaLogin(modo) {
 async function entrar() {
   A.perfil = await A.db.perfil();
   if (!A.perfil) { await A.db.logout(); pantallaLogin(); toast('Tu usuario no tiene un perfil asignado. Pedile a administración que lo configure.', 6000); return; }
-  A.cat = await A.db.catalogos(A.perfil.rol);
+  A.cat = await A.db.catalogos(A.perfil.rol); A.catHora = Date.now();
   if (A.perfil.rol === 'admin') return iniciarPanel();
   if (!A.perfil.vehiculo_id) { await A.db.logout(); pantallaLogin(); toast('Tu acceso no tiene un vehículo asignado.', 6000); return; }
   iniciarChofer();
@@ -204,11 +204,20 @@ function detenerUbicacion() {
 async function iniciarChofer() {
   A.vid = A.perfil.vehiculo_id; A.pant = 'home'; A.tmp = {};
   const v = V(A.vid);
-  $('#app').innerHTML = `<div class="ch"><div class="ptop"><div class="pb">${GT_MINI}<span>${esc(v.patente)}</span></div><button id="btnSalir">Salir</button></div><div class="pbody" id="pbody"></div></div>`;
+  $('#app').innerHTML = `<div class="ch"><div class="ptop"><div class="pb">${GT_MINI}<span>${esc(v.patente)}</span></div><div class="ptop-acts"><button id="btnRefrescar" aria-label="Actualizar" title="Actualizar recorridos, servicios y charlas">⟳ Actualizar</button><button id="btnSalir">Salir</button></div></div><div class="pbody" id="pbody"></div></div>`;
+  $('#btnRefrescar').onclick = () => refrescarChofer(true);
   $('#btnSalir').onclick = () => { if (A.est && (A.est.turno || A.est.uso)) { modal(`<h3>¿Salir con el ${A.est.turno ? 'turno abierto' : 'uso fuera de turno en curso'}?</h3><p>${A.est.turno ? 'El turno' : 'El uso fuera de turno'} sigue abierto y se deja de enviar la ubicación. Podés volver a entrar después para cerrarlo.</p><div class="rowacts"><button class="btn" data-cerrar>Cancelar</button><button class="btn p" id="okSalir">Salir</button></div>`); $('#okSalir').onclick = () => { cerrarModal(); salir(); }; } else salir(); };
   await recargarChofer();
   if (A.est.turno || A.est.uso) iniciarUbicacion();
   clearInterval(A.chTimer); A.chTimer = setInterval(() => { if (A.pant === 'home' && $('#pbody')) renderChofer(); }, 30000);
+}
+// Vuelve a traer recorridos, servicios y charlas (lo que carga administración) sin reiniciar la app
+async function refrescarCatalogo() { A.cat = await A.db.catalogos('chofer'); A.catHora = Date.now(); }
+async function refrescarChofer(manual) {
+  const b = $('#btnRefrescar'); if (b) { b.disabled = true; b.classList.add('girando'); }
+  try { guardarCampos(); await refrescarCatalogo(); await recargarChofer(); if (manual) toast('Actualizado: recorridos, servicios y charlas al día.'); }
+  catch (e) { if (manual) toast(traducirError(e)); }
+  finally { const b2 = $('#btnRefrescar'); if (b2) { b2.disabled = false; b2.classList.remove('girando'); } }
 }
 async function recargarChofer() {
   A.db.misCharlas(A.vid).then(m => { A.mc = m; if (['home', 'charlas'].includes(A.pant)) renderChofer(); }).catch(e => console.warn(e));
@@ -390,6 +399,7 @@ function totalComb() { const lt = parseFloat(A.tmp.clt), pl = parseFloat(A.tmp.c
 const horaSrv = n => { const m = String(n).match(/(\d{1,2})(?:[.:](\d{2}))?\s*hs/i); return m ? +m[1] * 60 + (+m[2] || 0) : 9999; };
 function misServicios() { return A.cat.servicios.filter(s => s.vehiculo_id === A.vid && s.activo).sort((a, b) => horaSrv(a.empresa) - horaSrv(b.empresa) || a.empresa.localeCompare(b.empresa)); }
 function botonCharlas() { const n = ((A.mc && A.mc.charlas) || []).filter(c => ['proxima', 'abierta'].includes(estadoCharla(c).e)).length; return `<button class="big-btn alt charlas-btn" data-ch="charlas">Charlas de seguridad${n ? ` <span class="cnt">${n}</span>` : ''}</button>`; }
+function catalogoFresco() { if (Date.now() - (A.catHora || 0) < 60e3) return; const p = A.pant; refrescarCatalogo().then(() => { if (A.pant === p) { guardarCampos(); renderChofer(); } }).catch(e => console.warn(e)); }
 function prevKm() { const el = $('#kmprev'), tu = A.est.turno; if (!el || !tu) return; const k = parseInt($('#odo').value, 10) - tu.odo_ini; el.textContent = k >= 0 ? `Recorriste ${nf(k)} km en este turno.` : ''; }
 function okChofer(msg, det) { A.tmp = { msg, det: det || 'Hora ' + fHora(new Date()) }; A.pant = 'ok'; recargarChofer(); }
 
@@ -405,7 +415,8 @@ const accChofer = {
     A.pant = 'tIni'; renderChofer(); window.scrollTo(0, 0);
   },
   nov: () => irA('nov'),
-  nuevo: () => { irA('nuevo'); A.db.frecuentes(A.vid).then(f => { A.frec = f; if (A.pant === 'nuevo' && !A.tmp.rbus) { guardarCampos(); renderChofer(); } }).catch(e => console.warn(e)); },
+  marca: () => { irA('marca'); catalogoFresco(); },
+  nuevo: () => { irA('nuevo'); catalogoFresco(); A.db.frecuentes(A.vid).then(f => { A.frec = f; if (A.pant === 'nuevo' && !A.tmp.rbus) { guardarCampos(); renderChofer(); } }).catch(e => console.warn(e)); },
   uIni: () => irA('uIni'), uFin: () => irA('uFin'),
   aIni: async () => { irA('aIni'); try { A.clientesAd = await A.db.clientesAdicionales(); if (A.pant === 'aIni') { guardarCampos(); renderChofer(); } } catch (e) { console.warn(e); } },
   aFin: () => irA('aFin'),
@@ -468,7 +479,7 @@ const accChofer = {
     await A.db.novedad({ vehiculo_id: A.vid, chofer_id: A.perfil.id, tipo: A.tmp.nt, emergencia: em, descripcion: desc, odometro: odo >= 0 ? odo : null, fotos, lat: g && g.lat, lng: g && g.lng });
     okChofer(em ? 'Emergencia enviada a administración' : 'Novedad registrada', novTipo(A.tmp.nt) + ' · ' + fHora(new Date()));
   }, 'Enviando…'),
-  tIni: () => irA('check'), tFin: () => irA('tFin'), fin: () => irA('fin'), comb: () => irA('comb'), marca: () => irA('marca'),
+  tIni: () => irA('check'), tFin: () => irA('tFin'), fin: () => irA('fin'), comb: () => irA('comb'),
   abrirTurno: () => ocupado(async () => {
     const o = parseInt($('#odo').value, 10), u = ultimoReg(A.est);
     if (!(o >= 0)) throw new Error('Ingresá el kilometraje del tablero.');
@@ -572,7 +583,7 @@ document.addEventListener('change', async e => {
 });
 $('#modal') && $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') cerrarModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarModal(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && A.perfil && A.perfil.rol === 'chofer' && A.pant === 'home') recargarChofer(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden || !A.perfil || A.perfil.rol !== 'chofer') return; if (Date.now() - (A.catHora || 0) > 60e3) refrescarCatalogo().then(() => { if (['home', 'nuevo', 'marca'].includes(A.pant)) { guardarCampos(); renderChofer(); } }).catch(e => console.warn(e)); if (A.pant === 'home') recargarChofer(); });
 
 /* Botón "atrás" de Android: cierra ventanas o vuelve al inicio antes de salir de la app. */
 window.gtAtras = function () {

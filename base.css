@@ -226,3 +226,7 @@ a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration
 .vcard.srv.libre{border-style:dashed}
 .tag.libre{background:#e8590c;color:#fff}
 .alert.t-tramo{border-left-color:#e8590c}
+/* 1.2.2 · botón Actualizar del chofer */
+.ch .ptop-acts{margin-left:auto;display:flex;gap:8px}
+.ch .ptop #btnRefrescar{background:var(--gt);font-weight:700}
+.ch .ptop #btnRefrescar.girando{opacity:.6}
