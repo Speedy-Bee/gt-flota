@@ -269,3 +269,12 @@ a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration
 .dch-vacia{height:150px;display:grid;place-items:center;color:var(--mut);font-size:14px}
 .dch-pie{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;font-size:13px}
 @media (max-width:640px){.dch{grid-template-columns:1fr}}
+/* 1.2.6 · VTV y seguro */
+.doc-sec{margin-top:20px;padding-top:4px;border-top:1px solid var(--line)}
+.doc-sec h3{margin:14px 0 6px}
+.docs-tags{display:flex;flex-wrap:wrap;gap:4px}
+.dch{grid-template-columns:repeat(5,1fr)}
+.dch-foto img,.dch-vacia{height:120px}
+@media (max-width:900px){.dch{grid-template-columns:repeat(2,1fr)}}
+.dch-pie{flex-direction:column;align-items:stretch;text-align:center}
+.dch-pie .btn{justify-content:center}

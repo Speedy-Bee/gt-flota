@@ -238,12 +238,24 @@ function fotosRemotas(root) {
     A.db.fotoURL(p).then(u => { if (u) im.src = u; }).catch(() => { });
   });
 }
-// Vencimiento del carnet de conducir: días que faltan (negativo = vencido)
-function estadoCarnet(v) {
-  if (!v || !v.carnet_vence) return null;
-  const d = Math.floor((new Date(v.carnet_vence + 'T23:59') - Date.now()) / 864e5);
+// Documentos que carga el chofer: carnet (suyo), VTV y seguro (del vehículo). Cada uno con fotos y vencimiento.
+const DOCS = [
+  { k: 'carnet', nombre: 'Carnet de conducir', corto: 'Carnet', art: 'Tu carnet de conducir', fem: false, vence: 'carnet_vence', act: 'carnet_actualizado', iv: 'pvence',
+    fotos: [['carnet_frente', 'Frente del carnet', 'pfrente', 'frente'], ['carnet_dorso', 'Dorso del carnet', 'pdorso', 'dorso']] },
+  { k: 'vtv', nombre: 'VTV (Verificación Técnica Vehicular)', corto: 'VTV', art: 'La VTV del vehículo', fem: true, vence: 'vtv_vence', act: 'vtv_actualizado', iv: 'pvtvv',
+    fotos: [['vtv_foto', 'Certificado de la VTV (u oblea)', 'pvtv', 'vtv_foto']] },
+  { k: 'seguro', nombre: 'Seguro del vehículo', corto: 'Seguro', art: 'El seguro del vehículo', fem: false, vence: 'seguro_vence', act: 'seguro_actualizado', iv: 'psegv',
+    fotos: [['seguro_foto', 'Póliza o certificado de cobertura', 'pseg', 'seguro_foto']] },
+];
+// Días que faltan para un vencimiento (negativo = vencido); pronto = 30 días o menos
+function estadoVence(f) {
+  if (!f) return null;
+  const d = Math.floor((new Date(f + 'T23:59') - Date.now()) / 864e5);
   return { d, vencido: d < 0, pronto: d >= 0 && d <= 30 };
 }
+const estadoCarnet = v => estadoVence(v && v.carnet_vence);
+const docCargado = (v, D) => D.fotos.some(([c]) => v[c]);
+const enDias = d => d === 0 ? 'hoy' : d === 1 ? 'mañana' : 'en ' + d + ' días';
 const ICO_CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13.2" r="3.4"/></svg>';
 function avatarChofer(v, nombre) {
   const ini = String(nombre || v.chofer_nombre || '?').split(/\s+/).filter(Boolean).map(x => x[0]).slice(0, 2).join('').toUpperCase();
@@ -265,10 +277,11 @@ function renderChofer() {
       ...(((A.mc && A.mc.asistencias) || []).filter(a => diaKey(a.hora) === diaKey(new Date())).map(a => { const c = ((A.mc && A.mc.charlas) || []).find(x => x.id === a.charla_id); return [a.hora, `${fHora(a.hora)} Charla: ${esc(c ? c.tema : '')}`, '<span class="tag ok">Asistencia registrada</span>']; })),
       ...(E.hoy.usos || []).map(x => [x.inicio, `${fHora(x.inicio)} Fuera de turno: ${esc(usoMotivo(x.motivo))}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
       ...(E.hoy.novedades || []).map(x => [x.hora, `${fHora(x.hora)} ${esc(novTipo(x.tipo))}`, x.revisada ? '<span class="tag ok">Vista por administración</span>' : x.emergencia ? '<span class="tag w">Emergencia enviada</span>' : '<span class="tag b">Enviada</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
-    const nom = v.chofer_nombre || A.perfil.nombre || '', ec = estadoCarnet(v);
-    h = `<button class="yo" data-ch="perfil">${avatarChofer(v, nom)}<i class="yo-cam">${ICO_CAM}</i><span class="yo-t"><span class="yo-hola">Hola, <strong>${esc(nom.split(' ')[0] || 'chofer')}</strong></span><span class="small yo-sub">${v.chofer_foto && v.carnet_frente ? 'Mis datos y carnet' : v.chofer_foto ? 'Cargá tu carnet de conducir' : 'Agregá tu foto y tu carnet'} ›</span></span></button>
+    const nom = v.chofer_nombre || A.perfil.nombre || '', faltan = DOCS.filter(D => !docCargado(v, D)).map(D => D.corto);
+    const sub = !v.chofer_foto ? 'Agregá tu foto y tus documentos' : faltan.length ? 'Falta cargar: ' + faltan.join(', ') : 'Mis datos y documentos';
+    h = `<button class="yo" data-ch="perfil">${avatarChofer(v, nom)}<i class="yo-cam">${ICO_CAM}</i><span class="yo-t"><span class="yo-hola">Hola, <strong>${esc(nom.split(' ')[0] || 'chofer')}</strong></span><span class="small yo-sub">${sub} ›</span></span></button>
     <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(v.patente, true)}<div><strong>${esc(v.modelo)}</strong><div class="small muted">${v.tipo} · ${v.combustible}</div></div></div>`;
-    if (ec && (ec.vencido || ec.pronto)) h += `<button class="vcard carnet-aviso${ec.vencido ? ' mal' : ''}" data-ch="perfil"><strong>${ec.vencido ? 'Tu carnet de conducir está vencido' : `Tu carnet de conducir vence ${ec.d === 0 ? 'hoy' : ec.d === 1 ? 'mañana' : 'en ' + ec.d + ' días'}`}</strong><span class="small">${ec.vencido ? 'Venció' : 'Vence'} el ${fFecha(v.carnet_vence + 'T12:00')}. Cuando lo renueves, cargá la foto nueva acá.</span></button>`;
+    DOCS.forEach(D => { const e = estadoVence(v[D.vence]); if (e && (e.vencido || e.pronto)) h += `<button class="vcard carnet-aviso${e.vencido ? ' mal' : ''}" data-ch="perfil"><strong>${D.art} ${e.vencido ? `está vencid${D.fem ? 'a' : 'o'}` : 'vence ' + enDias(e.d)}</strong><span class="small">${e.vencido ? 'Venció' : 'Vence'} el ${fFecha(v[D.vence] + 'T12:00')}. Cuando l${D.fem ? 'a' : 'o'} renueves, cargá la foto nueva acá.</span></button>`; });
     const chs = (A.mc && A.mc.charlas) || [], abierta = chs.find(c => estadoCharla(c).e === 'abierta'), prox = chs.find(c => estadoCharla(c).e === 'proxima');
     if (abierta) h += tarjetaCharla(abierta, true);
     else if (prox && new Date(prox.fecha) - Date.now() < 15 * 864e5) h += `<div class="vcard charla-aviso small"><strong>Próxima ${esc((CH_TIPOS[prox.tipo] || 'charla').toLowerCase())}:</strong> ${esc(prox.tema)}<br>${cuandoCharla(prox)}${prox.lugar ? ' · ' + esc(prox.lugar) : ''}</div>`;
@@ -412,15 +425,15 @@ function renderChofer() {
     <button class="big-btn${em ? ' sos' : ''}" data-ch="guardarNov" ${A.tmp.nt && typeof A.tmp.emer === 'boolean' ? '' : 'disabled'}>${em ? 'Enviar emergencia' : 'Guardar novedad'}</button>
     <p class="small muted">Se guarda la hora y la ubicación del momento.</p>`;
   } else if (p === 'perfil') {
-    const ec = estadoCarnet(v);
-    h = `${back}<div class="perfil-top">${avatarChofer(v)}<div><h3 style="margin:0">Mis datos</h3><div class="small muted">${esc(v.chofer_nombre)} · ${esc(v.patente)}</div></div></div>
-    <p class="small muted">Tu foto y tu carnet de conducir quedan guardados para administración.</p>
+    const val = (id, actual) => A.tmp[id] != null ? tv(id) : esc(actual || '');
+    h = `${back}<div class="perfil-top">${avatarChofer(v)}<div><h3 style="margin:0">Mis datos y documentos</h3><div class="small muted">${esc(v.chofer_nombre)} · ${esc(v.patente)}</div></div></div>
+    <p class="small muted">Tu foto, tu carnet, la VTV y el seguro quedan guardados para administración. Podés cargar todo junto o de a uno.</p>
     ${campoFoto('Mi foto: una selfie con la cara bien visible', 0, 'pfoto', 'user', v.chofer_foto)}
-    <h3 style="margin-top:20px">Carnet de conducir</h3>
-    ${campoFoto('Frente del carnet', 0, 'pfrente', 'environment', v.carnet_frente)}
-    ${campoFoto('Dorso del carnet', 0, 'pdorso', 'environment', v.carnet_dorso)}
-    <label class="field"><span>Fecha de vencimiento</span><input id="pvence" type="date" value="${A.tmp.pvence != null ? tv('pvence') : esc(v.carnet_vence || '')}"></label>
-    ${ec ? `<p class="small ${ec.vencido ? 'carnet-mal' : ec.pronto ? 'carnet-pronto' : 'muted'}" style="margin-top:-6px">${ec.vencido ? 'Vencido' : ec.d === 0 ? 'Vence hoy' : `Vence en ${ec.d} días`}${v.carnet_actualizado ? ` · cargado el ${fFecha(v.carnet_actualizado)}` : ''}</p>` : ''}
+    ${DOCS.map(D => { const e = estadoVence(v[D.vence]); return `<div class="doc-sec"><h3>${D.nombre}</h3>
+      ${D.fotos.map(([c, lab, key]) => campoFoto(lab, 0, key, 'environment', v[c])).join('')}
+      ${D.k === 'seguro' ? `<label class="field"><span>Compañía de seguros</span><input id="pcia" maxlength="80" placeholder="Ej.: Sancor, La Segunda, Federación Patronal" value="${val('pcia', v.seguro_compania)}"></label>` : ''}
+      <label class="field"><span>Fecha de vencimiento</span><input id="${D.iv}" type="date" value="${val(D.iv, v[D.vence])}"></label>
+      ${e ? `<p class="small ${e.vencido ? 'carnet-mal' : e.pronto ? 'carnet-pronto' : 'muted'}" style="margin-top:-6px">${e.vencido ? 'Vencido' : 'Vence ' + enDias(e.d)}${v[D.act] ? ` · cargado el ${fFecha(v[D.act])}` : ''}</p>` : ''}</div>`; }).join('')}
     <button class="big-btn" data-ch="guardarPerfil">Guardar</button>`;
   } else if (p === 'ok') {
     h = `<div style="text-align:center;padding-top:50px"><div style="font-size:54px;color:var(--ok)">✓</div><h3>${esc(A.tmp.msg)}</h3><div class="stamp">${esc(A.tmp.det)}</div><button class="big-btn" data-ch="home">Listo</button></div>`;
@@ -442,14 +455,22 @@ const accChofer = {
   home: () => { irA('home'); recargarChofer(); },
   perfil: () => irA('perfil'),
   guardarPerfil: () => {
-    guardarCampos(); const v = V(A.vid), vence = A.tmp.pvence || null, cambiaVence = vence && vence !== (v.carnet_vence || null);
-    if (!A.tmp.pfoto && !A.tmp.pfrente && !A.tmp.pdorso && !cambiaVence) { toast('No cambiaste nada.'); return; }
-    if ((A.tmp.pfrente || A.tmp.pdorso) && !vence) { toast('Poné la fecha de vencimiento del carnet.'); const el = $('#pvence'); if (el) el.focus(); return; }
+    guardarCampos(); const v = V(A.vid), cia = (A.tmp.pcia || '').trim(), cambiaCia = cia && cia !== (v.seguro_compania || '');
+    const cambios = DOCS.map(D => { const f = A.tmp[D.iv] || null; return { D, fotos: D.fotos.filter(([, , key]) => A.tmp[key]), vence: f, cambiaVence: !!f && f !== (v[D.vence] || null) }; });
+    if (!A.tmp.pfoto && !cambiaCia && !cambios.some(c => c.fotos.length || c.cambiaVence)) { toast('No cambiaste nada.'); return; }
+    const sinFecha = cambios.find(c => c.fotos.length && !c.vence);
+    if (sinFecha) { toast(`Poné la fecha de vencimiento: ${sinFecha.D.corto}.`); const el = $('#' + sinFecha.D.iv); if (el) el.focus(); return; }
     ocupado(async () => {
-      const foto = await subirTmpFoto('chofer', 'pfoto'), frente = await subirTmpFoto('carnet-frente', 'pfrente'), dorso = await subirTmpFoto('carnet-dorso', 'pdorso');
-      await A.db.actualizarMisDatos({ vehiculo_id: A.vid, foto, frente, dorso, vence: cambiaVence ? vence : null });
+      const o = { vehiculo_id: A.vid, foto: await subirTmpFoto('chofer', 'pfoto'), seguro_compania: cambiaCia ? cia : null }, hechos = o.foto ? ['foto'] : [];
+      for (const c of cambios) {
+        for (const [col, , key, campo] of c.fotos) o[campo] = await subirTmpFoto(col.replace('_', '-'), key);
+        o[{ carnet: 'vence', vtv: 'vtv_vence', seguro: 'seguro_vence' }[c.D.k]] = c.cambiaVence ? c.vence : null;
+        if (c.fotos.length || c.cambiaVence) hechos.push(c.D.corto.toLowerCase());
+      }
+      if (cambiaCia && !hechos.includes('seguro')) hechos.push('seguro');
+      await A.db.actualizarMisDatos(o);
       await refrescarCatalogo();
-      okChofer('Datos guardados', [foto && 'foto', (frente || dorso) && 'carnet', cambiaVence && 'vencimiento ' + fFecha(vence + 'T12:00')].filter(Boolean).join(' · '));
+      okChofer('Datos guardados', 'Se guardó: ' + hechos.join(', ') + '.');
     }, 'Guardando…');
   },
   check: () => { irA('check'); const uc = A.est.ultimoCheck; A.tmp.items = {}; if (uc) { A.tmp.ksv = uc.km_service ?? ''; A.tmp.kps = uc.km_proximo_service ?? ''; A.tmp.tlab = uc.turno_laboral || ''; } renderChofer(); },
