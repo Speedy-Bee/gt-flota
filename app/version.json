@@ -1,5 +1,5 @@
 {
- "publicado": "2026-12-03 14:53",
+ "publicado": "2026-12-03 15:05",
  "apk": {
   "version": "1.2.4",
   "codigo": 10204,
@@ -8,10 +8,10 @@
   "notas": "Ahora GT Flota se actualiza sola desde la app."
  },
  "web": {
-  "version": "1.2.7",
+  "version": "1.2.8",
   "codigoMin": 10204,
-  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.2.7.zip",
-  "sha256": "4deee5a1b992a31f0e8b91a4509ee5927d4dd3e8274549847be555fa3ca2bc30",
-  "notas": "Nuevo: Iniciar relevo, para cuando un chofer reemplaza a otro."
+  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.2.8.zip",
+  "sha256": "a21a78837e674974412e9177c4180790013ed2fbc4d84f550e9fdba4e37a3044",
+  "notas": "Relevos: ahora elegís el vehículo de la lista al iniciar el relevo."
  }
 }

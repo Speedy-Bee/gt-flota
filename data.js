@@ -15,6 +15,7 @@ function traducirError(e) {
   if (/row-level security|permission denied/i.test(m)) return 'No tenés permiso para esta acción.';
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'Sin conexión con el servidor. Revisá internet e intentá de nuevo.';
   if (/turnos_check/.test(m)) return 'El kilometraje de cierre no puede ser menor al de inicio.';
+  if (/relevos_uno_abierto/i.test(m)) return 'Ya hay un relevo en curso en ese vehículo.';
   if (/duplicate key.*patente/i.test(m)) return 'Ya existe un vehículo con esa patente.';
   if (/duplicate key.*desde/i.test(m)) return 'Ya existe una tarifa con esa fecha de vigencia.';
   if (/foreign key|violates.*constraint.*_fkey/i.test(m)) return 'No se puede eliminar porque tiene registros asociados (turnos, vales o cargas). Desactivalo en su lugar.';
@@ -103,9 +104,9 @@ class SupaDB {
       s.from('usos').select('*').eq('vehiculo_id', vid).gte('inicio', h).order('inicio'),
       s.from('adicionales').select('*').eq('vehiculo_id', vid).is('fin', null).maybeSingle(),
       s.from('adicionales').select('*').eq('vehiculo_id', vid).gte('inicio', h).order('inicio'),
-      s.from('relevos').select('*').eq('vehiculo_id', vid).is('fin', null).maybeSingle(),
-      s.from('relevos').select('*').eq('vehiculo_id', vid).gte('inicio', h).order('inicio')].map(p => p.then(r => this._d(r))));
-    return { turno, cierre, vale, ultimoCheck, uso, ultimoUso, adicional, relevo, hoy: { vales, cargas, marcas, novedades, usos, adicionales, relevos } };
+      s.from('relevos').select('*').is('fin', null).order('inicio'),
+      s.from('relevos').select('*').gte('inicio', h).order('inicio')].map(p => p.then(r => this._d(r))));
+    return { turno, cierre, vale, ultimoCheck, uso, ultimoUso, adicional, ...elegirRelevo(relevo || [], vid), hoy: { vales, cargas, marcas, novedades, usos, adicionales, relevos } };
   }
   async valesDeTurno(turnoId) { return this._d(await this.sb.from('vales').select('*').eq('turno_id', turnoId).order('inicio')); }
   async abrirTurno(o) {
@@ -312,6 +313,8 @@ function demoFoto(tipo) {
   return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="480" viewBox="0 0 320 240"><rect width="320" height="240" fill="${dark ? '#1b2130' : '#fffdf4'}"/>${tx}${sign}</svg>`);
 }
 
+// Relevos abiertos que ve el chofer: en su vehículo o iniciados por él. "relevo" es el de su vehículo (cambia el nombre de lo que carga).
+const elegirRelevo = (l, vid) => ({ relevos: l, relevo: l.find(r => r.vehiculo_id === vid) || null });
 const normNom = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 // Relevos de ejemplo: algunos días un chofer reemplaza a otro
 function demoRelevos(S) {
@@ -394,10 +397,11 @@ class DemoDB {
   async relevos(desde, hasta) { return clone(this.s.relevos.filter(r => (r.inicio >= desde && r.inicio < hasta) || !r.fin)); }
   async iniciarRelevo(o) {
     const S = this.s, v = S.vehiculos.find(x => x.id === o.vehiculo_id);
-    if (S.relevos.some(r => r.vehiculo_id === o.vehiculo_id && !r.fin)) throw new Error('Ya hay un relevo en curso en este vehículo.');
+    if (!v || v.activo === false) throw new Error('Ese vehículo no está disponible.');
+    if (S.relevos.some(r => r.vehiculo_id === o.vehiculo_id && !r.fin)) throw new Error('Ya hay un relevo en curso en ese vehículo.');
     if (normNom(o.relevante_nombre) === normNom(o.relevado_nombre)) throw new Error('El chofer que releva y el relevado tienen que ser distintos.');
     S.nRelevo = (S.nRelevo || S.relevos.length) + 1;
-    const r = { id: 'rel-' + uid(), numero: S.nRelevo, patente: v.patente, vehiculo_modelo: v.modelo, inicio: new Date().toISOString(), fin: null, odo_fin: null, lat_fin: null, lng_fin: null, motivo: '', observaciones: '', editado: null, chofer_id: 'u-' + o.vehiculo_id, ...o, relevante_nombre: o.relevante_nombre.trim(), relevado_nombre: o.relevado_nombre.trim() };
+    const r = { id: 'rel-' + uid(), numero: S.nRelevo, patente: v.patente, vehiculo_modelo: v.modelo, inicio: new Date().toISOString(), fin: null, odo_fin: null, lat_fin: null, lng_fin: null, motivo: '', observaciones: '', editado: null, ...o, chofer_id: o.chofer_id || 'u-' + o.vehiculo_id, relevante_nombre: o.relevante_nombre.trim(), relevado_nombre: o.relevado_nombre.trim() };
     S.relevos.push(r); this._save(); this._emit(); return clone(r);
   }
   async terminarRelevo(id, o) {
@@ -410,8 +414,8 @@ class DemoDB {
     const cerr = S.turnos.filter(t => t.vehiculo_id === vid && t.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop() || null;
     const uc = S.checks.filter(c => c.vehiculo_id === vid).sort((a, b) => a.hora.localeCompare(b.hora)).pop() || null;
     const uUso = (S.usos || []).filter(u => u.vehiculo_id === vid && u.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop() || null;
-    return clone({ turno: S.turnos.find(t => t.vehiculo_id === vid && !t.fin) || null, cierre: cerr, uso: S.usos.find(u => u.vehiculo_id === vid && !u.fin) || null, ultimoUso: uUso, adicional: S.adicionales.find(x => x.vehiculo_id === vid && !x.fin) || null, relevo: S.relevos.find(x => x.vehiculo_id === vid && !x.fin) || null, vale: S.vales.find(v => v.vehiculo_id === vid && !v.fin) || null, ultimoCheck: uc,
-      hoy: { vales: S.vales.filter(v => v.vehiculo_id === vid && v.inicio >= hi), cargas: S.cargas.filter(c => c.vehiculo_id === vid && c.hora >= hi), marcas: S.marcas.filter(m => m.vehiculo_id === vid && m.hora >= hi), novedades: S.novedades.filter(n => n.vehiculo_id === vid && n.hora >= hi), usos: S.usos.filter(u => u.vehiculo_id === vid && u.inicio >= hi), adicionales: S.adicionales.filter(x => x.vehiculo_id === vid && x.inicio >= hi), relevos: S.relevos.filter(x => x.vehiculo_id === vid && x.inicio >= hi) } });
+    return clone({ turno: S.turnos.find(t => t.vehiculo_id === vid && !t.fin) || null, cierre: cerr, uso: S.usos.find(u => u.vehiculo_id === vid && !u.fin) || null, ultimoUso: uUso, adicional: S.adicionales.find(x => x.vehiculo_id === vid && !x.fin) || null, ...elegirRelevo(S.relevos.filter(x => !x.fin && (x.vehiculo_id === vid || x.chofer_id === 'u-' + vid)), vid), vale: S.vales.find(v => v.vehiculo_id === vid && !v.fin) || null, ultimoCheck: uc,
+      hoy: { vales: S.vales.filter(v => v.vehiculo_id === vid && v.inicio >= hi), cargas: S.cargas.filter(c => c.vehiculo_id === vid && c.hora >= hi), marcas: S.marcas.filter(m => m.vehiculo_id === vid && m.hora >= hi), novedades: S.novedades.filter(n => n.vehiculo_id === vid && n.hora >= hi), usos: S.usos.filter(u => u.vehiculo_id === vid && u.inicio >= hi), adicionales: S.adicionales.filter(x => x.vehiculo_id === vid && x.inicio >= hi), relevos: S.relevos.filter(x => (x.vehiculo_id === vid || x.chofer_id === 'u-' + vid) && x.inicio >= hi) } });
   }
   async valesDeTurno(id) { return clone(this.s.vales.filter(v => v.turno_id === id)); }
   async abrirTurno(o) {
