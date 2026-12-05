@@ -1,17 +1,17 @@
 {
- "publicado": "2026-12-04 23:42",
+ "publicado": "2026-12-05 08:56",
  "apk": {
-  "version": "1.2.9",
-  "codigo": 10209,
-  "url": "https://speedy-bee.github.io/gt-flota/app/GT-Flota-1.2.9.apk",
-  "sha256": "a8d7e8b058494329eedf359e1c0b0cf0d28816f6e9055333180b443515f09ca8",
-  "notas": "Nueva Radio GT Flota (como un handy). Necesita actualizar la app."
+  "version": "1.3.2",
+  "codigo": 10302,
+  "url": "https://speedy-bee.github.io/gt-flota/app/GT-Flota-1.3.2.apk",
+  "sha256": "8f2873f619ca21fb0d9fe187deb2c45e5ebcf02b072c1f59ca0971327ad3c9a7",
+  "notas": "Ahora administración te responde las novedades y te llega el aviso."
  },
  "web": {
-  "version": "1.3.1",
+  "version": "1.3.2",
   "codigoMin": 10209,
-  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.3.1.zip",
-  "sha256": "98692616cdc22a570bec8379a6e95255c80404697eda60e9b61ab8107bc16551",
-  "notas": "Corregido: Volver a mi vehículo."
+  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.3.2.zip",
+  "sha256": "80df0d1684dd967c3ac6fa83aea89f8e1c9ddac8d7606e7bd551156c91eaf197",
+  "notas": "Ahora administración te responde las novedades y te llega el aviso."
  }
 }

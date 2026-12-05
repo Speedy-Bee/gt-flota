@@ -224,7 +224,7 @@ async function refrescarChofer(manual) {
 }
 async function recargarChofer() {
   A.db.misCharlas(A.vid).then(m => { A.mc = m; if (['home', 'charlas'].includes(A.pant)) renderChofer(); }).catch(e => console.warn(e));
-  try { A.est = await A.db.miEstado(A.vid); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [], novedades: [], usos: [], adicionales: [] } }; }
+  try { A.est = await A.db.miEstado(A.vid); setTimeout(avisarRespuestas, 300); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [], novedades: [], usos: [], adicionales: [] } }; }
   renderChofer();
 }
 function campoFoto(label, req, key, cam, actual) {
@@ -267,6 +267,22 @@ async function reentrarChofer(msg) {
   A.perfil = await A.db.perfil(); A.cat = await A.db.catalogos('chofer'); A.catHora = Date.now();
   await iniciarChofer(); toast(msg, 6000);
 }
+// Respuesta de administración a una novedad: [texto, color de etiqueta]
+const RESOL = { ok: ['Revisada · todo OK', 'ok'], autorizado: ['Autorizado', 'ok'], no_autorizado: ['No autorizado', 'w'], consultar: ['Pasá por la oficina o llamá', 'a'], '': ['Revisada', 'ok'] };
+const resolTxt = n => (RESOL[n.resolucion || ''] || RESOL[''])[0];
+// Avisa (sonido, vibración, mensaje y notificación de Android) cuando llega una respuesta nueva
+function avisarRespuestas() {
+  const nuevas = ((A.est && A.est.respuestas) || []).filter(n => !n.respuesta_vista);
+  let vistas = []; try { vistas = JSON.parse(localStorage.getItem('gtflota-resp-avisadas') || '[]'); } catch (e) { }
+  const clave = n => n.id + '|' + n.revisada + '|' + n.resolucion + '|' + n.nota_admin, sin = nuevas.filter(n => !vistas.includes(clave(n)));
+  if (!sin.length) return;
+  localStorage.setItem('gtflota-resp-avisadas', JSON.stringify([...vistas, ...sin.map(clave)].slice(-100)));
+  const n = sin[0], txt = `${resolTxt(n)}${n.nota_admin ? ': ' + n.nota_admin : ''} (${novTipo(n.tipo)})`;
+  try { navigator.vibrate && navigator.vibrate([80, 60, 80]); } catch (e) { }
+  try { const c = new (window.AudioContext || window.webkitAudioContext)(); [[784, 0], [1047, .12]].forEach(([f, t]) => { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; g.gain.setValueAtTime(.15, c.currentTime + t); g.gain.exponentialRampToValueAtTime(.001, c.currentTime + t + .25); o.connect(g).connect(c.destination); o.start(c.currentTime + t); o.stop(c.currentTime + t + .3); }); } catch (e) { }
+  toast('📩 Administración respondió tu novedad: ' + txt, 7000);
+  if (window.GT && typeof window.GT.notificar === 'function') try { window.GT.notificar('Administración respondió tu novedad', txt); } catch (e) { }
+}
 const REL_MOTIVOS = ['Enfermedad', 'Franco', 'Vacaciones', 'Trámite personal', 'Licencia', 'Otro'];
 function choferesFlota(prim) { prim = prim || A.vid; return A.cat.vehiculos.filter(x => x.activo !== false && (x.chofer_nombre || '').trim()).map(x => ({ nombre: x.chofer_nombre.trim(), vid: x.id })).sort((a, b) => (b.vid === prim) - (a.vid === prim) || (b.vid === A.vid) - (a.vid === A.vid) || a.nombre.localeCompare(b.nombre)); }
 const relevoElegido = () => { const l = (A.est && A.est.relevos) || []; return l.find(r => String(r.id) === String(A.tmp.rid)) || l[0] || null; };
@@ -293,7 +309,7 @@ function renderChofer() {
       ...(((A.mc && A.mc.asistencias) || []).filter(a => diaKey(a.hora) === diaKey(new Date())).map(a => { const c = ((A.mc && A.mc.charlas) || []).find(x => x.id === a.charla_id); return [a.hora, `${fHora(a.hora)} Charla: ${esc(c ? c.tema : '')}`, '<span class="tag ok">Asistencia registrada</span>']; })),
       ...(E.hoy.relevos || []).map(x => [x.inicio, `${fHora(x.inicio)} Relevo: ${esc(x.relevante_nombre)} por ${esc(x.relevado_nombre)}`, x.fin ? `<span class="tag ok">Hasta las ${fHora(x.fin)}</span>` : '<span class="tag p">En curso</span>']),
       ...(E.hoy.usos || []).map(x => [x.inicio, `${fHora(x.inicio)} Fuera de turno: ${esc(usoMotivo(x.motivo))}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
-      ...(E.hoy.novedades || []).map(x => [x.hora, `${fHora(x.hora)} ${esc(novTipo(x.tipo))}`, x.revisada ? '<span class="tag ok">Vista por administración</span>' : x.emergencia ? '<span class="tag w">Emergencia enviada</span>' : '<span class="tag b">Enviada</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
+      ...(E.hoy.novedades || []).map(x => [x.hora, `${fHora(x.hora)} ${esc(novTipo(x.tipo))}`, x.revisada ? `<span class="tag ${(RESOL[x.resolucion || ''] || RESOL[''])[1]}">${esc(resolTxt(x))}</span>` : x.emergencia ? '<span class="tag w">Emergencia enviada</span>' : '<span class="tag b">Enviada</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
     const vp = VP(), rv = E.relevo, nom = (rv ? rv.relevante_nombre : vp.chofer_nombre) || A.perfil.nombre || '', faltan = DOCS.filter(D => !docCargado(vp, D)).map(D => D.corto);
     const sub = !vp.chofer_foto ? 'Agregá tu foto y tus documentos' : faltan.length ? 'Falta cargar: ' + faltan.join(', ') : 'Mis datos y documentos';
     h = `<button class="yo" data-ch="perfil">${avatarChofer(vp, nom)}<i class="yo-cam">${ICO_CAM}</i><span class="yo-t"><span class="yo-hola">Hola, <strong>${esc(nom.split(' ')[0] || 'chofer')}</strong></span><span class="small yo-sub">${sub} ›</span></span></button>
@@ -302,6 +318,9 @@ function renderChofer() {
     const mc = A.perfil.cambio, ajeno = (E.cambios || []).find(c => c.vehiculo_id === vp.id && c.usuario_id !== A.perfil.id);
     if (mc) h += `<div class="vcard on cambio-card"><div class="small muted">Cambio de vehículo desde el ${fFecha(mc.inicio)} a las ${fHora(mc.inicio)}${mc.hasta_previsto ? ' · hasta ' + (diaKey(mc.hasta_previsto) === diaKey(new Date()) ? 'hoy' : fFecha(mc.hasta_previsto)) + ' ' + fHora(mc.hasta_previsto) + ' (previsto)' : ''}</div><strong>Estás usando ${esc(v.patente)}${mc.titular_nombre ? ', el vehículo de ' + esc(mc.titular_nombre) : ''}</strong><div class="small">Lo que cargues queda en este vehículo y a tu nombre.${mc.motivo ? ' Motivo: ' + esc(mc.motivo) + '.' : ''}</div><div class="small muted">Tu vehículo: ${esc(vp.patente)} · ${esc(vp.modelo)}</div><button class="big-btn alt" data-ch="cvFin">Volver a mi vehículo (${esc(vp.patente)})</button></div>`;
     if (ajeno) h += `<div class="vcard cambio-card ajeno"><strong>${esc(ajeno.chofer_nombre || 'Otro chofer')} está usando tu vehículo</strong><div class="small">Desde el ${fFecha(ajeno.inicio)} a las ${fHora(ajeno.inicio)}${ajeno.hasta_previsto ? ', hasta el ' + fFecha(ajeno.hasta_previsto) + ' (previsto)' : ''}${ajeno.motivo ? ' · ' + esc(ajeno.motivo) : ''}. Lo que cargue queda a su nombre.</div></div>`;
+    const resps = E.respuestas || [], sinLeer = resps.filter(n => !n.respuesta_vista);
+    sinLeer.slice(0, 3).forEach(n => { const [t, c] = RESOL[n.resolucion || ''] || RESOL['']; h += `<div class="vcard resp-card t-${c}"><div class="small muted">📩 Administración revisó tu novedad · ${fFecha(n.revisada)} ${fHora(n.revisada)}</div><strong class="resp-tit">${esc(t)}</strong><div class="small">${esc(novTipo(n.tipo))} del ${fFecha(n.hora)} a las ${fHora(n.hora)}</div>${n.nota_admin ? `<p class="resp-nota">"${esc(n.nota_admin)}"</p>` : ''}<button class="btn" data-ch="respOk" data-id="${n.id}">Entendido</button></div>`; });
+    if (sinLeer.length > 3 || (resps.length && !sinLeer.length)) h += `<button class="link resp-link" data-ch="resp">📩 Respuestas de administración${sinLeer.length > 3 ? ` (${sinLeer.length} sin leer)` : ''} ›</button>`;
     DOCS.forEach(D => { const dv = D.k === 'carnet' ? vp : v, e = estadoVence(dv[D.vence]); if (e && (e.vencido || e.pronto)) h += `<button class="vcard carnet-aviso${e.vencido ? ' mal' : ''}" data-ch="perfil"><strong>${D.art}${dv !== vp && D.k !== 'carnet' ? ' (' + esc(dv.patente) + ')' : ''} ${e.vencido ? `está vencid${D.fem ? 'a' : 'o'}` : 'vence ' + enDias(e.d)}</strong><span class="small">${e.vencido ? 'Venció' : 'Vence'} el ${fFecha(dv[D.vence] + 'T12:00')}. Cuando l${D.fem ? 'a' : 'o'} renueves, cargá la foto nueva acá.</span></button>`; });
     const chs = (A.mc && A.mc.charlas) || [], abierta = chs.find(c => estadoCharla(c).e === 'abierta'), prox = chs.find(c => estadoCharla(c).e === 'proxima');
     if (abierta) h += tarjetaCharla(abierta, true);
@@ -441,6 +460,11 @@ function renderChofer() {
     ${bloqueo ? `<p class="aviso-rel">${bloqueo}</p>` : ''}
     <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(vp.patente)}<div><div class="small muted">Tu vehículo</div><strong>${esc(vp.modelo)}</strong></div></div>
     <button class="big-btn" data-ch="terminarCambio"${bloqueo ? ' disabled' : ''}>Volver a mi vehículo</button>`;
+  } else if (p === 'resp') {
+    const l = E.respuestas || [];
+    h = `${back}<h3>Respuestas de administración</h3><p class="small muted" style="margin-top:-4px">Lo que respondió administración a tus novedades de los últimos 30 días.</p>
+    ${l.map(n => { const [t, c] = RESOL[n.resolucion || ''] || RESOL['']; return `<div class="vcard resp-card t-${c}${n.respuesta_vista ? ' leida' : ''}"><div class="small muted">${fFecha(n.revisada)} ${fHora(n.revisada)}${n.respuesta_vista ? '' : ' · <strong>nueva</strong>'}</div><strong class="resp-tit">${esc(t)}</strong><div class="small">${esc(novTipo(n.tipo))} del ${fFecha(n.hora)} a las ${fHora(n.hora)}${n.descripcion ? ': ' + esc(String(n.descripcion).slice(0, 80)) : ''}</div>${n.nota_admin ? `<p class="resp-nota">"${esc(n.nota_admin)}"</p>` : ''}</div>`; }).join('') || '<p class="muted">Todavía no hay respuestas.</p>'}`;
+    setTimeout(() => l.filter(n => !n.respuesta_vista).forEach(n => A.db.respuestaVista(n.id).then(() => { n.respuesta_vista = new Date().toISOString(); }).catch(() => { })), 1500);
   } else if (p === 'radio') {
     h = `${back}<h3>Radio</h3>${GTRadio.html()}`;
   } else if (p === 'rIni' && !(E.relevos || []).length) {
@@ -524,6 +548,8 @@ function okChofer(msg, det) { A.tmp = { msg, det: det || 'Hora ' + fHora(new Dat
 const accChofer = {
   home: () => { irA('home'); recargarChofer(); },
   perfil: () => irA('perfil'),
+  resp: () => irA('resp'),
+  respOk: d => { const n = (A.est.respuestas || []).find(x => String(x.id) === String(d.id)); if (n) n.respuesta_vista = new Date().toISOString(); renderChofer(); A.db.respuestaVista(d.id).catch(e => toast(traducirError(e), 5000)); },
   cvIni: () => irA('cvIni'), cvFin: () => irA('cvFin'),
   iniciarCambio: () => ocupado(async () => {
     guardarCampos(); const vid = A.tmp.cvveh;
