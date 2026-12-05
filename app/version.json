@@ -1,5 +1,5 @@
 {
- "publicado": "2026-12-05 08:56",
+ "publicado": "2026-12-05 09:07",
  "apk": {
   "version": "1.3.2",
   "codigo": 10302,
@@ -8,10 +8,10 @@
   "notas": "Ahora administración te responde las novedades y te llega el aviso."
  },
  "web": {
-  "version": "1.3.2",
+  "version": "1.3.3",
   "codigoMin": 10209,
-  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.3.2.zip",
-  "sha256": "80df0d1684dd967c3ac6fa83aea89f8e1c9ddac8d7606e7bd551156c91eaf197",
-  "notas": "Ahora administración te responde las novedades y te llega el aviso."
+  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.3.3.zip",
+  "sha256": "3023b8a2b8afa1971f777eb503e8f5691de63d3aa4f2e39906a6eb12066a404c",
+  "notas": "Radio: ahora ves los 2 últimos mensajes."
  }
 }

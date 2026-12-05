@@ -333,3 +333,4 @@ a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration
 .resp-link{display:block;margin:6px 0 10px;font-weight:600}
 .ok-t{color:#2b8a3e}
 .chip-o.sm{font-size:13px;padding:6px 10px}
+.radio-lista.admin{max-height:520px;overflow:auto;padding-right:4px}

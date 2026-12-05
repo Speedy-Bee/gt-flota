@@ -189,7 +189,7 @@ class SupaDB {
   async revisar(clave) { this._d(await this.sb.from('alertas_revisadas').upsert({ clave })); }
   // ---------- radio (un solo canal: GT Flota) ----------
   async radioEstado() {
-    const [canal, mensajes] = await Promise.all([this.sb.from('radio_canal').select('*').eq('id', 'gt-flota').maybeSingle(), this.sb.from('radio_mensajes').select('*').eq('canal', 'gt-flota').order('creado', { ascending: false }).limit(15)].map(p => p.then(r => this._d(r))));
+    const [canal, mensajes] = await Promise.all([this.sb.from('radio_canal').select('*').eq('id', 'gt-flota').maybeSingle(), this.sb.from('radio_mensajes').select('*').eq('canal', 'gt-flota').order('creado', { ascending: false }).limit(50)].map(p => p.then(r => this._d(r))));
     return { canal, mensajes };
   }
   async radioTomar() { return this._d(await this.sb.rpc('radio_tomar', { p_canal: 'gt-flota' })); }
@@ -602,9 +602,10 @@ class DemoDB {
   onCambios(cb) { this.cbC.push(cb); }
   // ---------- radio (demo: solo en este navegador) ----------
   _radio() { const r = this.s.radio = this.s.radio || { canal: { id: 'gt-flota', nombre: 'GT Flota', hablando_id: null, hablando_nombre: null, hablando_patente: null, desde: null }, mensajes: [], audio: {} }; Object.defineProperty(r, 'cb', { get: () => this._rcb, set: f => { this._rcb = f; }, configurable: true, enumerable: false }); return r; }
-  _radioGuardar() { const r = this.s.radio; r.mensajes = r.mensajes.slice(0, 10); Object.keys(r.audio).forEach(k => { if (!r.mensajes.some(m => m.id === k)) delete r.audio[k]; }); this._save(); }
+  _radioGuardar() { const r = this.s.radio; r.mensajes = r.mensajes.slice(0, 30); Object.keys(r.audio).forEach(k => { if (!r.mensajes.some(m => m.id === k)) delete r.audio[k]; }); this._save(); }
   async _yo() { const p = await this.perfil(); if (!p) throw new Error('No tenés acceso a la radio.'); if (p.rol === 'admin') return { id: p.id, nombre: p.nombre, patente: '' }; return { id: p.id, nombre: this._nombre(p.vehiculo_id), patente: (this.s.vehiculos.find(v => v.id === p.vehiculo_id) || {}).patente }; }
-  async radioEstado() { const R = this._radio(); return clone({ canal: R.canal, mensajes: R.mensajes.slice(0, 15) }); }
+  async radioEstado() { const R = this._radio(), p = await this.perfil(); return clone({ canal: R.canal, mensajes: R.mensajes.slice(0, p && p.rol === 'admin' ? 50 : 2) }); }
+  async radioAudioPermitido(id) { const p = await this.perfil(); return (p && p.rol === 'admin') || this._radio().mensajes.slice(0, 2).some(m => m.id === id); }
   async radioTomar() {
     const R = this._radio(), yo = await this._yo(), c = R.canal;
     if (!c.hablando_id || c.hablando_id === yo.id || Date.now() - new Date(c.desde) > 75000) { Object.assign(c, { hablando_id: yo.id, hablando_nombre: yo.nombre, hablando_patente: yo.patente, desde: new Date().toISOString() }); R.cb && R.cb('canal', clone(c)); }
@@ -620,7 +621,7 @@ class DemoDB {
     R.cb && (R.cb('canal', clone(R.canal)), R.cb('mensaje', clone(m)));
     return m.id;
   }
-  async radioAudio(id) { return this._radio().audio[id] || null; }
+  async radioAudio(id) { return (await this.radioAudioPermitido(id)) ? this._radio().audio[id] || null : null; }
   radioSuscribir(cb) { this._radio().cb = cb; setTimeout(() => cb('conexion', 'SUBSCRIBED'), 0); }
   radioDetener() { this._radio().cb = null; }
   // Para probar: simula que otro chofer habla y manda un mensaje

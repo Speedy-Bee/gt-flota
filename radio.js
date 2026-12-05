@@ -8,6 +8,8 @@ const GTRadio = (() => {
   const MAX = 60, R = { db: null, canal: null, mensajes: [], vistos: new Set(), grabando: null, enviando: false, cola: [], reproduciendo: false, sonando: null, conectado: false, tick: null, onAbrir: null, auto: true };
   try { R.auto = localStorage.getItem('gtflota-radio-auto') !== '0'; } catch (e) { }
   const yo = () => (A.perfil && A.perfil.id) || '';
+  // Los choferes ven solo los 2 últimos mensajes (lo controla también el servidor); administración ve el historial
+  const esAdmin = () => !!(A.perfil && A.perfil.rol === 'admin'), LIM = () => esAdmin() ? 50 : 2;
   const E = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   const aviso = (t, ms) => { if (typeof toast === 'function') toast(t, ms || 4000); };
@@ -36,7 +38,7 @@ const GTRadio = (() => {
   async function iniciar() {
     if (!A.db || !A.perfil || R.db === A.db) return;
     R.db = A.db;
-    try { const e = await A.db.radioEstado(); R.canal = e.canal; R.mensajes = e.mensajes || []; R.mensajes.forEach(m => R.vistos.add(m.id)); } catch (e) { console.warn('radio', e); }
+    try { const e = await A.db.radioEstado(); R.canal = e.canal; R.mensajes = (e.mensajes || []).slice(0, LIM()); (e.mensajes || []).forEach(m => R.vistos.add(m.id)); } catch (e) { console.warn('radio', e); }
     A.db.radioSuscribir(evento);
     clearInterval(R.tick); R.tick = setInterval(() => { barra(); if (R.grabando || ocupado()) pintarBoton(); }, 500);
     pintar(); barra();
@@ -49,14 +51,14 @@ const GTRadio = (() => {
   }
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden || !R.db) return;
-    try { const e = await R.db.radioEstado(); R.canal = e.canal; (e.mensajes || []).forEach(m => R.vistos.add(m.id)); R.mensajes = e.mensajes || []; pintar(); barra(); } catch (x) { }
+    try { const e = await R.db.radioEstado(); R.canal = e.canal; (e.mensajes || []).forEach(m => R.vistos.add(m.id)); R.mensajes = (e.mensajes || []).slice(0, LIM()); pintar(); barra(); } catch (x) { }
   });
   function evento(tipo, x) {
     if (tipo === 'conexion') { R.conectado = x === 'SUBSCRIBED'; pintarEstado(); return; }
     if (tipo === 'canal') { const antes = R.canal && R.canal.hablando_id; R.canal = x; if (x.hablando_id && x.hablando_id !== yo() && x.hablando_id !== antes) vibrar(30); pintarBoton(); barra(); return; }
     if (tipo === 'mensaje') {
       if (!x || R.vistos.has(x.id)) return;
-      R.vistos.add(x.id); R.mensajes.unshift(x); R.mensajes = R.mensajes.slice(0, 15); pintarLista();
+      R.vistos.add(x.id); R.mensajes.unshift(x); R.mensajes = R.mensajes.slice(0, LIM()); pintarLista();
       if (x.autor_id !== yo()) { vibrar([60, 40, 60]); if (R.auto) encolar(x); else aviso(`📻 Mensaje de ${x.autor_nombre}. Abrí la radio para escucharlo.`); }
     }
   }
@@ -144,7 +146,7 @@ const GTRadio = (() => {
       <button class="radio-btn" id="rdBtn" type="button"></button>
       <div class="radio-sub" id="rdSub"></div>
       <label class="radio-auto"><input type="checkbox" id="rdAuto"${R.auto ? ' checked' : ''}> Escuchar los mensajes automáticamente</label>
-      <h3 style="margin:18px 0 8px">Últimos mensajes</h3><div id="rdLista" class="radio-lista"></div>
+      <h3 style="margin:18px 0 8px">${esAdmin() ? 'Historial de mensajes' : 'Últimos 2 mensajes'}</h3><div id="rdLista" class="radio-lista${esAdmin() ? ' admin' : ''}"></div>
       <p class="small muted">Tocá el botón para hablar y tocalo otra vez para enviar. Habla uno por vez; cada mensaje dura hasta 60 segundos. Para escuchar la radio, dejá la app abierta.</p>
     </div>`;
   }
@@ -177,7 +179,7 @@ const GTRadio = (() => {
   function pintarLista() {
     const l = document.getElementById('rdLista'); if (!l) return;
     const hoy = new Date().toDateString();
-    l.innerHTML = R.mensajes.slice(0, 10).map(m => { const son = R.sonando && R.sonando.m.id === m.id, d = new Date(m.creado);
+    l.innerHTML = R.mensajes.slice(0, LIM()).map(m => { const son = R.sonando && R.sonando.m.id === m.id, d = new Date(m.creado);
       return `<div class="radio-msg${son ? ' son' : ''}${m.autor_id === yo() ? ' mio' : ''}"><button class="radio-play" data-rplay="${E(m.id)}" aria-label="${son ? 'Detener' : 'Escuchar'}">${son ? '■' : '▶'}</button><div><strong>${E(m.autor_id === yo() ? 'Vos' : m.autor_nombre)}</strong>${m.patente ? ` <span class="small muted">${E(m.patente)}</span>` : ''}<div class="small muted">${d.toDateString() === hoy ? '' : (typeof fFecha === 'function' ? fFecha(d) : d.toLocaleDateString('es-AR')) + ' '}${typeof fHora === 'function' ? fHora(d) : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')} · ${mmss(m.duracion)}</div></div></div>`; }).join('') || '<p class="small muted">Todavía no hay mensajes en el canal.</p>';
   }
   // Barra chiquita, visible en cualquier pantalla
