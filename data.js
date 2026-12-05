@@ -171,6 +171,23 @@ class SupaDB {
     ch.subscribe();
   }
   async revisar(clave) { this._d(await this.sb.from('alertas_revisadas').upsert({ clave })); }
+  // ---------- radio (un solo canal: GT Flota) ----------
+  async radioEstado() {
+    const [canal, mensajes] = await Promise.all([this.sb.from('radio_canal').select('*').eq('id', 'gt-flota').maybeSingle(), this.sb.from('radio_mensajes').select('*').eq('canal', 'gt-flota').order('creado', { ascending: false }).limit(15)].map(p => p.then(r => this._d(r))));
+    return { canal, mensajes };
+  }
+  async radioTomar() { return this._d(await this.sb.rpc('radio_tomar', { p_canal: 'gt-flota' })); }
+  async radioSoltar() { return this._d(await this.sb.rpc('radio_soltar', { p_canal: 'gt-flota' })); }
+  async radioEnviar(datos, mime, duracion) { return this._d(await this.sb.rpc('radio_enviar', { p_audio: datos, p_mime: mime, p_duracion: duracion, p_canal: 'gt-flota' })); }
+  async radioAudio(id) { const r = this._d(await this.sb.from('radio_audio').select('datos').eq('id', id).maybeSingle()); return r && r.datos; }
+  radioSuscribir(cb) {
+    if (this._radioCh) this.sb.removeChannel(this._radioCh);
+    const ch = this._radioCh = this.sb.channel('gt-radio');
+    ch.on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'radio_canal' }, p => cb('canal', p.new));
+    ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'radio_mensajes' }, p => cb('mensaje', p.new));
+    ch.subscribe(st => cb('conexion', st));
+  }
+  radioDetener() { if (this._radioCh) { this.sb.removeChannel(this._radioCh); this._radioCh = null; } }
   async choferes() { return this._d(await this.sb.from('perfiles').select('*').eq('rol', 'chofer')); }
   async guardar(tabla, o) {
     const { id, ...rest } = o;
@@ -529,6 +546,34 @@ class DemoDB {
   }
   onUbicacion(cb) { this.cbU.push(cb); }
   onCambios(cb) { this.cbC.push(cb); }
+  // ---------- radio (demo: solo en este navegador) ----------
+  _radio() { const r = this.s.radio = this.s.radio || { canal: { id: 'gt-flota', nombre: 'GT Flota', hablando_id: null, hablando_nombre: null, hablando_patente: null, desde: null }, mensajes: [], audio: {} }; Object.defineProperty(r, 'cb', { get: () => this._rcb, set: f => { this._rcb = f; }, configurable: true, enumerable: false }); return r; }
+  _radioGuardar() { const r = this.s.radio; r.mensajes = r.mensajes.slice(0, 10); Object.keys(r.audio).forEach(k => { if (!r.mensajes.some(m => m.id === k)) delete r.audio[k]; }); this._save(); }
+  async _yo() { const p = await this.perfil(); if (!p) throw new Error('No tenés acceso a la radio.'); if (p.rol === 'admin') return { id: p.id, nombre: p.nombre, patente: '' }; return { id: p.id, nombre: this._nombre(p.vehiculo_id), patente: (this.s.vehiculos.find(v => v.id === p.vehiculo_id) || {}).patente }; }
+  async radioEstado() { const R = this._radio(); return clone({ canal: R.canal, mensajes: R.mensajes.slice(0, 15) }); }
+  async radioTomar() {
+    const R = this._radio(), yo = await this._yo(), c = R.canal;
+    if (!c.hablando_id || c.hablando_id === yo.id || Date.now() - new Date(c.desde) > 75000) { Object.assign(c, { hablando_id: yo.id, hablando_nombre: yo.nombre, hablando_patente: yo.patente, desde: new Date().toISOString() }); R.cb && R.cb('canal', clone(c)); }
+    return clone(c);
+  }
+  async radioSoltar() { const R = this._radio(), yo = await this._yo(); if (R.canal.hablando_id === yo.id) { Object.assign(R.canal, { hablando_id: null, hablando_nombre: null, hablando_patente: null, desde: null }); R.cb && R.cb('canal', clone(R.canal)); } }
+  async radioEnviar(datos, mime, duracion) {
+    const R = this._radio(), yo = await this._yo();
+    if (R.canal.hablando_id !== yo.id) throw new Error('El canal no está tomado por vos.');
+    const m = { id: 'rm-' + uid(), canal: 'gt-flota', autor_id: yo.id, autor_nombre: yo.nombre, patente: yo.patente || '', duracion, mime, creado: new Date().toISOString() };
+    R.mensajes.unshift(m); R.audio[m.id] = datos; this._radioGuardar();
+    Object.assign(R.canal, { hablando_id: null, hablando_nombre: null, hablando_patente: null, desde: null });
+    R.cb && (R.cb('canal', clone(R.canal)), R.cb('mensaje', clone(m)));
+    return m.id;
+  }
+  async radioAudio(id) { return this._radio().audio[id] || null; }
+  radioSuscribir(cb) { this._radio().cb = cb; setTimeout(() => cb('conexion', 'SUBSCRIBED'), 0); }
+  radioDetener() { this._radio().cb = null; }
+  // Para probar: simula que otro chofer habla y manda un mensaje
+  _radioSimular(nombre, patente, datos, mime, duracion) {
+    const R = this._radio(), m = { id: 'rm-' + uid(), canal: 'gt-flota', autor_id: 'otro-' + uid(), autor_nombre: nombre, patente, duracion, mime, creado: new Date().toISOString() };
+    R.mensajes.unshift(m); R.audio[m.id] = datos; this._radioGuardar(); R.cb && R.cb('mensaje', clone(m)); return m.id;
+  }
   async revisar(clave) { if (!this.s.revisadas.includes(clave)) this.s.revisadas.push(clave); this._save(); }
   async choferes() { const sa = this.s.sinAcceso || []; return this.s.vehiculos.filter(v => !sa.includes(v.id)).map(v => ({ id: 'u-' + v.id, rol: 'chofer', nombre: v.chofer_nombre, vehiculo_id: v.id })); }
   async guardar(tabla, o) {

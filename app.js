@@ -145,7 +145,7 @@ async function entrar() {
   iniciarChofer();
 }
 async function salir() {
-  detenerUbicacion();
+  detenerUbicacion(); GTRadio.detener();
   try { await A.db.logout(); } catch (e) { }
   location.hash = ''; A.perfil = null; pantallaLogin();
 }
@@ -203,6 +203,7 @@ function detenerUbicacion() {
    ===================================================================== */
 async function iniciarChofer() {
   A.vid = A.perfil.vehiculo_id; A.pant = 'home'; A.tmp = {};
+  GTRadio.onAbrir = () => irA('radio'); GTRadio.iniciar();
   const v = V(A.vid);
   $('#app').innerHTML = `<div class="ch"><div class="ptop"><div class="pb">${GT_MINI}<span>${esc(v.patente)}</span></div><div class="ptop-acts"><button id="btnRefrescar" aria-label="Actualizar" title="Actualizar recorridos, servicios y charlas">⟳ Actualizar</button><button id="btnSalir">Salir</button></div></div><div class="pbody" id="pbody"></div></div>`;
   $('#btnRefrescar').onclick = () => refrescarChofer(true);
@@ -296,7 +297,7 @@ function renderChofer() {
       h += us ? `<div class="vcard on live fuera"><div class="small muted">Uso fuera de turno desde las ${fHora(us.inicio)}${diaKey(us.inicio) !== diaKey(new Date()) ? ' del ' + fFecha(us.inicio) : ''}</div><strong style="font-size:19px">${esc(usoMotivo(us.motivo))}</strong>${us.detalle ? `<div class="small">${esc(us.detalle)}</div>` : ''}<div>Odómetro al empezar ${ODO(us.odo_ini)}</div><div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div><button class="big-btn" data-ch="uFin">Terminar uso fuera de turno</button></div>
         <button class="big-btn alt" disabled>Iniciar turno</button><p class="small muted">Para iniciar el turno, primero terminá el uso fuera de turno.</p>`
         : `<div class="vcard small muted">No tenés un turno abierto.</div><button class="big-btn" data-ch="check">Iniciar turno</button><button class="big-btn alt fuera" data-ch="uIni">Uso fuera de turno</button><p class="small muted" style="margin-top:-4px">Si movés el vehículo sin turno (taller, lavado, traslado), registralo acá.</p>`;
-      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${(E.relevos || []).length ? '' : '<button class="big-btn alt relevo-btn" data-ch="rIni">Iniciar relevo</button>'}${botonCharlas()}`;
+      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn radio-home" data-ch="radio"><span class="rh-ico">📻</span> Radio GT Flota</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${(E.relevos || []).length ? '' : '<button class="big-btn alt relevo-btn" data-ch="rIni">Iniciar relevo</button>'}${botonCharlas()}`;
     } else {
       const nv = E.hoy.vales.filter(x => x.turno_id === tu.id).length;
       h += `<div class="vcard on"><div class="small muted">Turno abierto ${diaKey(tu.inicio) !== diaKey(new Date()) ? 'el ' + fFecha(tu.inicio) + ' ' : ''}desde las ${fHora(tu.inicio)}</div><div>Odómetro al iniciar ${ODO(tu.odo_ini)}</div>${auto ? `<div class="small">${nv} viaje${nv === 1 ? '' : 's'} cargado${nv === 1 ? '' : 's'} hoy</div>` : ''}<div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div></div>`;
@@ -306,7 +307,7 @@ function renderChofer() {
       if (!ad && auto) h += cu ? `<div class="vcard on live"><div class="small muted">Viaje en curso desde las ${fHora(cu.inicio)}</div><strong style="font-size:19px">${esc(cu.descripcion)}</strong><div class="small">${cu.pasajeros.length} pasajero${cu.pasajeros.length === 1 ? '' : 's'} · ${nf(cu.km)} km</div><button class="big-btn" data-ch="fin">Finalizar viaje</button></div>` : `<button class="big-btn" data-ch="nuevo">Iniciar viaje</button>`;
       else if (!ad) h += `<button class="big-btn" data-ch="marca">Marcar servicio</button>`;
       if (!ad) h += `<button class="big-btn alt adic" data-ch="aIni" ${cu ? 'disabled' : ''}>Viaje adicional</button><p class="small muted" style="margin-top:-4px">${cu ? 'Para empezar un viaje adicional, primero finalizá el viaje en curso.' : 'Viaje para otro cliente (no Arauco): empresa, escuela, hotel o particular.'}</p>`;
-      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu || ad ? 'disabled' : ''}>Cerrar turno</button>${cu || ad ? `<p class="small muted">Para cerrar el turno, primero finalizá el ${ad ? 'viaje adicional' : 'viaje'} en curso.</p>` : ''}<button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${(E.relevos || []).length ? '' : '<button class="big-btn alt relevo-btn" data-ch="rIni">Iniciar relevo</button>'}${botonCharlas()}`;
+      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu || ad ? 'disabled' : ''}>Cerrar turno</button>${cu || ad ? `<p class="small muted">Para cerrar el turno, primero finalizá el ${ad ? 'viaje adicional' : 'viaje'} en curso.</p>` : ''}<button class="big-btn radio-home" data-ch="radio"><span class="rh-ico">📻</span> Radio GT Flota</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${(E.relevos || []).length ? '' : '<button class="big-btn alt relevo-btn" data-ch="rIni">Iniciar relevo</button>'}${botonCharlas()}`;
     }
     h += `<h3 style="margin-top:18px">Hoy</h3>${it.map(i => `<div class="opt"><span>${i[1]}</span>${i[2]}</div>`).join('') || '<p class="muted small">Todavía no registraste nada hoy.</p>'}
       <p class="small muted" style="margin-top:24px">${esc(v.chofer_nombre)} · GT Flota ${VERSION}${A.db.demo ? ' · modo demo' : ''}${window.GTAct ? GTAct.enlace() : ''}</p>`;
@@ -405,6 +406,8 @@ function renderChofer() {
     <label class="field"><span>Observaciones (opcional)</span><textarea id="aobs" rows="2" maxlength="1000">${tv('aobs')}</textarea></label>
     ${campoFoto('Foto del comprobante o remito firmado (opcional)', 0, 'fad')}
     <button class="big-btn" data-ch="finalizarAdicional">Finalizar viaje adicional</button>`;
+  } else if (p === 'radio') {
+    h = `${back}<h3>Radio</h3>${GTRadio.html()}`;
   } else if (p === 'rIni' && !(E.relevos || []).length) {
     const rvid = A.tmp.rveh || A.vid, rvv = V(rvid), flota = choferesFlota(rvid), chip = (campo, x) => `<button class="chip-o" data-rp="${campo}" data-n="${esc(x.nombre)}" data-v="${x.vid}" aria-pressed="${normNom(A.tmp[campo]) === normNom(x.nombre)}">${esc(x.nombre)}${x.vid === rvid ? ' (titular)' : ''}</button>`;
     const vehs = A.cat.vehiculos.filter(x => x.activo !== false).sort((a, b) => (b.id === A.vid) - (a.id === A.vid) || a.patente.localeCompare(b.patente));
@@ -470,6 +473,7 @@ function renderChofer() {
   } else { A.pant = 'home'; return renderChofer(); }
   $('#pbody').innerHTML = h;
   fotosRemotas($('#pbody'));
+  if (p === 'radio') GTRadio.montar(); else GTRadio.pintar();
   if (p === 'tFin') prevKm();
 }
 function totalComb() { const lt = parseFloat(A.tmp.clt), pl = parseFloat(A.tmp.cpl); return lt > 0 && pl >= 100 && pl < 10000 ? `Total: ${nf(lt, 2)} L × $ ${nf(pl, 2)} = $ ${nf(lt * pl, 2)}` : ''; }
@@ -484,6 +488,7 @@ function okChofer(msg, det) { A.tmp = { msg, det: det || 'Hora ' + fHora(new Dat
 const accChofer = {
   home: () => { irA('home'); recargarChofer(); },
   perfil: () => irA('perfil'),
+  radio: () => irA('radio'),
   guardarPerfil: () => {
     guardarCampos(); const v = V(A.vid), cia = (A.tmp.pcia || '').trim(), cambiaCia = cia && cia !== (v.seguro_compania || '');
     const cambios = DOCS.map(D => { const f = A.tmp[D.iv] || null; return { D, fotos: D.fotos.filter(([, , key]) => A.tmp[key]), vence: f, cambiaVence: !!f && f !== (v[D.vence] || null) }; });

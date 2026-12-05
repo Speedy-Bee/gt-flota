@@ -2,8 +2,8 @@
 /* GT Flota 1.0.0 · panel de administración */
 
 const ESC = ['0 – 3.000 km', '3.001 – 3.500 km', '3.501 – 4.000 km', '4.001 – 4.500 km', '4.501 – 5.000 km'], TOPE = [3000, 3500, 4000, 4500, 5000];
-const TABS = [['control', 'Control'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['fuera', 'Fuera de turno'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['adic', 'Viajes adicionales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['relev', 'Relevos'], ['charlas', 'Charlas de seguridad'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfgs', 'Servicios (config.)']];
-const GRUPOS = { op: ['control', 'mapa', 'turnos', 'fuera', 'checks', 'vales', 'adic', 'comb', 'nov', 'relev', 'charlas'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfgs'] };
+const TABS = [['control', 'Control'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['fuera', 'Fuera de turno'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['adic', 'Viajes adicionales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['relev', 'Relevos'], ['radio', 'Radio GT Flota'], ['charlas', 'Charlas de seguridad'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfgs', 'Servicios (config.)']];
+const GRUPOS = { op: ['control', 'mapa', 'turnos', 'fuera', 'checks', 'vales', 'adic', 'comb', 'nov', 'relev', 'radio', 'charlas'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfgs'] };
 const mesActual = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
 const rangoMes = m => { const [y, mm] = m.split('-').map(Number); return [new Date(y, mm - 1, 1), new Date(y, mm, 1)]; };
 const nombreMes = m => { const [y, mm] = m.split('-').map(Number); return new Date(y, mm - 1, 1).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }); };
@@ -116,12 +116,13 @@ async function iniciarPanel() {
     <div class="main">${A.db.demo ? '<p class="demo-note">Modo demo: datos de ejemplo guardados en este navegador.</p>' : ''}<div id="pane"></div></div>
   </div></section>`;
   $('#btnSalir').onclick = () => { clearInterval(A.relojT); salir(); };
+  GTRadio.onAbrir = () => irTab('radio'); GTRadio.iniciar();
   const tick = () => { const d = new Date(), c = $('#clock'); if (c) c.textContent = fFechaL(d) + ' ' + fHora(d); }; tick(); clearInterval(A.relojT); A.relojT = setInterval(tick, 30000);
   $('#mes').onchange = e => { if (/^\d{4}-\d{2}$/.test(e.target.value)) { A.mes = e.target.value; cargarPeriodo(); } };
   document.querySelectorAll('.dd').forEach(d => d.addEventListener('toggle', () => { if (d.open) document.querySelectorAll('.dd[open]').forEach(x => { if (x !== d) x.open = false; }); }));
   if (!A.suscrito) {
     A.suscrito = true;
-    let t; A.db.onCambios(() => { clearTimeout(t); t = setTimeout(() => { if (A.perfil && A.perfil.rol === 'admin' && !['tar', 'cfgv', 'cfgr', 'cfgs', 'inf'].includes(A.tab) && $('#modal').hidden) cargarPeriodo(true); }, 1500); });
+    let t; A.db.onCambios(() => { clearTimeout(t); t = setTimeout(() => { if (A.perfil && A.perfil.rol === 'admin' && !['tar', 'cfgv', 'cfgr', 'cfgs', 'inf', 'radio'].includes(A.tab) && $('#modal').hidden) cargarPeriodo(true); }, 1500); });
     A.db.onUbicacion(u => { A.ubic[u.vehiculo_id] = u; if (A.tab === 'mapa') mapaActualizar(u.vehiculo_id); });
   }
   try { (await A.db.ubicaciones()).forEach(u => A.ubic[u.vehiculo_id] = u); } catch (e) { console.warn(e); }
@@ -149,7 +150,7 @@ function avisarEmergencias() {
   try { const c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.setValueAtTime(.25, c.currentTime); o.start(); o.stop(c.currentTime + .6); } catch (e) { }
 }
 function cuentas() {
-  const D = A.per; return { control: [alertas(D).length, 'r'], mapa: [Object.values(A.ubic).filter(u => Date.now() - new Date(u.actualizado) < 180000).length, 'g'], turnos: [D.turnos.length], charlas: (() => { const n = D.charlas.filter(c => c.estado !== 'cancelada' && c.fecha >= new Date().toISOString()).length; return [n || D.charlas.length, '']; })(), adic: [D.adicionales.length], relev: [(D.relevos || []).filter(r => !r.fin).length || (D.relevos || []).length, (D.relevos || []).some(r => !r.fin) ? 'g' : ''], fuera: (() => { const n = D.turnos.filter(t => t.gap > 0 && (D.gdec[t.id] || {}).sin > 2).length; return [n || D.usos.length, n ? 'r' : '']; })(), checks: [D.checks.filter(c => c.no_cumple > 0).length || D.checks.length, D.checks.some(c => c.no_cumple > 0) ? 'r' : ''], vales: [D.vales.length], comb: [D.cargas.length], nov: (() => { const p = D.novedades.filter(n => !n.revisada).length; return [p || D.novedades.length, p ? 'r' : '']; })(), serv: [A.cat.servicios.filter(s => s.activo).length], liq: [''], tar: [A.cat.tarifas.length], inf: [''], cfgv: [A.cat.vehiculos.length], cfgr: [A.cat.recorridos.filter(r => r.activo).length], cfgs: [A.cat.servicios.length] };
+  const D = A.per; return { control: [alertas(D).length, 'r'], mapa: [Object.values(A.ubic).filter(u => Date.now() - new Date(u.actualizado) < 180000).length, 'g'], turnos: [D.turnos.length], charlas: (() => { const n = D.charlas.filter(c => c.estado !== 'cancelada' && c.fecha >= new Date().toISOString()).length; return [n || D.charlas.length, '']; })(), adic: [D.adicionales.length], radio: [(GTRadio.estado.mensajes || []).filter(m => Date.now() - new Date(m.creado) < 36e5).length || '', 'g'], relev: [(D.relevos || []).filter(r => !r.fin).length || (D.relevos || []).length, (D.relevos || []).some(r => !r.fin) ? 'g' : ''], fuera: (() => { const n = D.turnos.filter(t => t.gap > 0 && (D.gdec[t.id] || {}).sin > 2).length; return [n || D.usos.length, n ? 'r' : '']; })(), checks: [D.checks.filter(c => c.no_cumple > 0).length || D.checks.length, D.checks.some(c => c.no_cumple > 0) ? 'r' : ''], vales: [D.vales.length], comb: [D.cargas.length], nov: (() => { const p = D.novedades.filter(n => !n.revisada).length; return [p || D.novedades.length, p ? 'r' : '']; })(), serv: [A.cat.servicios.filter(s => s.activo).length], liq: [''], tar: [A.cat.tarifas.length], inf: [''], cfgv: [A.cat.vehiculos.length], cfgr: [A.cat.recorridos.filter(r => r.activo).length], cfgs: [A.cat.servicios.length] };
 }
 function renderPanel() {
   if (A.tab !== 'mapa' && A.map) { A.map.remove(); A.map = null; A.mk = {}; }
@@ -157,9 +158,10 @@ function renderPanel() {
   $('#sidenav').innerHTML = TABS.map(([k, l]) => `<button data-go="${k}" aria-current="${A.tab === k}">${badge(k)}${l}</button>`).join('');
   document.querySelectorAll('.dd .menu').forEach(m => m.innerHTML = GRUPOS[m.dataset.g].map(k => `<button data-go="${k}"><span>${lab(k)}</span>${badge(k)}</button>`).join(''));
   $('#mes').value = A.mes;
-  const f = { control: pControl, mapa: pMapa, turnos: pTurnos, fuera: pFuera, checks: pChecks, vales: pVales, adic: pAdic, relev: pRelevos, charlas: pCharlas, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfgs: pCfgS }[A.tab];
+  const f = { control: pControl, mapa: pMapa, turnos: pTurnos, fuera: pFuera, checks: pChecks, vales: pVales, adic: pAdic, relev: pRelevos, radio: pRadio, charlas: pCharlas, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfgs: pCfgS }[A.tab];
   $('#pane').innerHTML = f();
   fotosRemotas($('#pane'));
+  if (A.tab === 'radio') GTRadio.montar();
   if (A.tab === 'mapa') mapaIniciar();
   if (A.tab === 'cfgv') cargarAccesos();
 }
@@ -411,6 +413,11 @@ function formRelevo(id) {
       await A.db.guardar('relevos', { ...(x ? { id: x.id } : {}), ...o, relevante_vehiculo_id: busca(o.relevante_nombre), relevado_vehiculo_id: busca(o.relevado_nombre) });
       A.relSem = null;
     }, true);
+}
+
+function irTab(k) { A.tab = k; localStorage.setItem('gtflota-tab', k); A.lim = 60; A.f = {}; renderPanel(); window.scrollTo(0, 0); }
+function pRadio() {
+  return `<div class="hdr"><h2>Radio GT Flota</h2></div><p class="small muted">Un solo canal para todos los choferes y administración, como un handy: se toca una vez para hablar y otra para enviar. Los mensajes que llegan se escuchan solos mientras el panel está abierto.</p><div class="radio-panel">${GTRadio.html()}</div>`;
 }
 
 function pFuera() {

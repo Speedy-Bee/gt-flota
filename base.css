@@ -282,3 +282,36 @@ a.big-btn{display:flex;align-items:center;justify-content:center;text-decoration
 .vcard.relevo{border-left:5px solid #7048e8}
 .relevo-btn{border-color:#7048e8!important;color:#5f3dc4!important}
 .aviso-rel{background:#f3f0ff;border:1px solid #d0bfff;color:#5f3dc4;border-radius:10px;padding:10px 12px}
+
+/* 1.2.9 · Radio GT Flota (estilo handy) */
+.radio{display:flex;flex-direction:column;align-items:stretch}
+.radio-top{display:flex;align-items:center;justify-content:space-between;background:#1c1f25;color:#fff;border-radius:16px;padding:14px 18px;margin-bottom:22px}
+.radio-top .muted{color:#9aa1ad!important}
+.radio-canal{font-size:22px;letter-spacing:.02em}
+.radio-con{font-size:13px;font-weight:700;color:#c2c7cf;display:flex;align-items:center;gap:6px}
+.radio-con::before{content:'';width:10px;height:10px;border-radius:50%;background:#868e96}
+.radio-con.on{color:#8ce99a}.radio-con.on::before{background:#40c057;box-shadow:0 0 8px #40c057}
+.radio-btn{align-self:center;width:min(240px,70vw);aspect-ratio:1;border-radius:50%;border:0;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font:800 20px/1.15 inherit;font-family:inherit;text-align:center;padding:24px;cursor:pointer;transition:transform .08s,background .2s;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.radio-btn svg{width:64px;height:64px}
+.radio-btn:active{transform:scale(.97)}
+.radio-btn.libre{background:radial-gradient(circle at 35% 30%,#ff6b6b,#e03131 60%,#a51111);box-shadow:0 14px 34px -10px #e0313199,inset 0 -6px 0 #0002}
+.radio-btn.tx{background:radial-gradient(circle at 35% 30%,#69db7c,#2f9e44 60%,#1b6e2d);box-shadow:0 0 0 10px #40c05733,0 14px 34px -10px #2f9e4499;animation:radioPulso 1.2s ease-in-out infinite}
+.radio-btn.ocu{background:radial-gradient(circle at 35% 30%,#adb5bd,#868e96 60%,#5c636b);cursor:not-allowed;font-size:26px}
+.radio-btn.env{background:#495057;cursor:wait}
+@keyframes radioPulso{50%{box-shadow:0 0 0 22px #40c05722,0 14px 34px -10px #2f9e4499}}
+.radio-sub{text-align:center;min-height:44px;margin:14px 0 4px;font-size:15px}
+.radio-sub a{color:#c92a2a}
+.radio-auto{display:flex;align-items:center;gap:10px;justify-content:center;font-size:14px;margin-top:6px}
+.radio-auto input{width:20px;height:20px}
+.radio-lista{display:flex;flex-direction:column;gap:8px}
+.radio-msg{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:var(--card,#fff)}
+.radio-msg.son{border-color:#ff6600;background:#fff4ec}
+.radio-msg.mio{opacity:.8}
+.radio-play{flex:none;width:40px;height:40px;border-radius:50%;border:0;background:#2b2c2f;color:#fff;font-size:15px;cursor:pointer}
+.radio-msg.son .radio-play{background:#ff6600}
+.radio-panel{max-width:520px}
+#radioBar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));z-index:950;display:flex;align-items:center;gap:10px;max-width:calc(100% - 24px);padding:10px 16px;border-radius:999px;color:#fff;font-size:14px;box-shadow:0 10px 28px -8px #000a;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#radioBar.ocu{background:#495057}#radioBar.rx{background:#e8590c}#radioBar.tx{background:#2f9e44}
+#radioBar button{border:0;border-radius:999px;background:#fff3;color:#fff;font-weight:700;padding:5px 12px;cursor:pointer}
+.radio-home{background:#1c1f25!important;color:#fff!important;border-color:#1c1f25!important}
+.rh-ico{margin-right:6px}
