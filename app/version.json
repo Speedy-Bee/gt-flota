@@ -1,5 +1,5 @@
 {
- "publicado": "2026-12-04 23:32",
+ "publicado": "2026-12-04 23:42",
  "apk": {
   "version": "1.2.9",
   "codigo": 10209,
@@ -8,10 +8,10 @@
   "notas": "Nueva Radio GT Flota (como un handy). Necesita actualizar la app."
  },
  "web": {
-  "version": "1.3.0",
+  "version": "1.3.1",
   "codigoMin": 10209,
-  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.3.0.zip",
-  "sha256": "d5bca07d048581b39653e8b74fa4c98e8b44c00b08a494fc063ae291e133eb90",
-  "notas": "Nuevo: Usar otro vehículo, para cuando un chofer usa por un tiempo un vehículo que no es el suyo."
+  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.3.1.zip",
+  "sha256": "98692616cdc22a570bec8379a6e95255c80404697eda60e9b61ab8107bc16551",
+  "notas": "Corregido: Volver a mi vehículo."
  }
 }

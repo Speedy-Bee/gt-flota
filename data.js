@@ -15,6 +15,7 @@ function traducirError(e) {
   if (/row-level security|permission denied/i.test(m)) return 'No tenés permiso para esta acción.';
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'Sin conexión con el servidor. Revisá internet e intentá de nuevo.';
   if (/turnos_check/.test(m)) return 'El kilometraje de cierre no puede ser menor al de inicio.';
+  if (/coerce the result to a single JSON object/i.test(m)) return 'No se pudo guardar: no se encontró el registro o no tenés permiso. Tocá Actualizar y probá de nuevo.';
   if (/relevos_uno_abierto/i.test(m)) return 'Ya hay un relevo en curso en ese vehículo.';
   if (/cambios_uno_por_vehiculo/i.test(m)) return 'Ese vehículo ya lo está usando otro chofer.';
   if (/cambios_uno_por_chofer/i.test(m)) return 'Ya estás usando otro vehículo. Primero volvé al tuyo.';
@@ -96,7 +97,8 @@ class SupaDB {
   async relevos(desde, hasta) { return this._all(() => this.sb.from('relevos').select('*').or(`and(inicio.gte."${desde}",inicio.lt."${hasta}"),fin.is.null`).order('inicio')); }
   async iniciarRelevo(o) { return this._d(await this.sb.from('relevos').insert(o).select().single()); }
   async iniciarCambio(o) { return this._d(await this.sb.from('cambios_vehiculo').insert(o).select().single()); }
-  async terminarCambio(id, o) { return this._d(await this.sb.from('cambios_vehiculo').update(o || {}).eq('id', id).select().single()); }
+  // Se manda la hora de fin (el servidor pone la suya): un pedido sin datos no actualiza nada
+  async terminarCambio(id, o) { return this._d(await this.sb.from('cambios_vehiculo').update({ fin: new Date().toISOString(), ...(o || {}) }).eq('id', id).select().single()); }
   async terminarRelevo(id, o) { return this._d(await this.sb.from('relevos').update(o).eq('id', id).select().single()); }
   async miEstado(vid) {
     const hoy = new Date(); hoy.setHours(0, 0, 0, 0); const h = hoy.toISOString();
