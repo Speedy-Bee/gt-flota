@@ -225,6 +225,7 @@ async function refrescarChofer(manual) {
 }
 async function recargarChofer() {
   A.db.misCharlas(A.vid).then(m => { A.mc = m; if (['home', 'charlas'].includes(A.pant)) renderChofer(); }).catch(e => console.warn(e));
+  cargarEstrellas();
   try { A.est = await A.db.miEstado(A.vid); setTimeout(avisarRespuestas, 300); } catch (e) { toast(traducirError(e), 5000); A.est = A.est || { turno: null, cierre: null, vale: null, hoy: { vales: [], cargas: [], marcas: [], novedades: [], usos: [], adicionales: [] } }; }
   renderChofer();
 }
@@ -331,6 +332,7 @@ function renderChofer() {
     const sub = !vp.chofer_foto ? 'Agregá tu foto y tus documentos' : faltan.length ? 'Falta cargar: ' + faltan.join(', ') : 'Mis datos y documentos';
     h = `<button class="yo" data-ch="perfil">${avatarChofer(vp, nom)}<i class="yo-cam">${ICO_CAM}</i><span class="yo-t"><span class="yo-hola">Hola, <strong>${esc(nom.split(' ')[0] || 'chofer')}</strong></span><span class="small yo-sub">${sub} ›</span></span></button>
     <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(v.patente, true)}<div><strong>${esc(v.modelo)}</strong><div class="small muted">${v.tipo} · ${v.combustible}</div></div></div>`;
+    h += estrellasCard();
     (E.relevos || []).forEach(r => { const mio = r.vehiculo_id === A.vid, pat = r.patente || V(r.vehiculo_id).patente; h += `<div class="vcard on live relevo"><div class="small muted">Relevo en curso desde las ${fHora(r.inicio)}${diaKey(r.inicio) !== diaKey(new Date()) ? ' del ' + fFecha(r.inicio) : ''}</div><div style="display:flex;gap:10px;align-items:center;margin:4px 0">${PLATE(pat)}<span class="small">${esc(r.vehiculo_modelo || V(r.vehiculo_id).modelo || '')}</span></div><strong style="font-size:18px">${esc(r.relevante_nombre)}</strong><div class="small">reemplaza a <strong>${esc(r.relevado_nombre)}</strong>${r.motivo ? ' · ' + esc(r.motivo) : ''}</div><div class="small muted">${mio ? 'Todo lo que se registre ahora en este vehículo' : 'Lo que se registre en ' + esc(pat)} queda a nombre de ${esc(r.relevante_nombre.split(' ')[0])}.</div><button class="big-btn" data-ch="rFin" data-id="${r.id}">Terminar relevo</button></div>`; });
     const mc = A.perfil.cambio, ajeno = (E.cambios || []).find(c => c.vehiculo_id === vp.id && c.usuario_id !== A.perfil.id);
     if (mc) h += `<div class="vcard on cambio-card"><div class="small muted">Cambio de vehículo desde el ${fFecha(mc.inicio)} a las ${fHora(mc.inicio)}${mc.hasta_previsto ? ' · hasta ' + (diaKey(mc.hasta_previsto) === diaKey(new Date()) ? 'hoy' : fFecha(mc.hasta_previsto)) + ' ' + fHora(mc.hasta_previsto) + ' (previsto)' : ''}</div><strong>Estás usando ${esc(v.patente)}${mc.titular_nombre ? ', el vehículo de ' + esc(mc.titular_nombre) : ''}</strong><div class="small">Lo que cargues queda en este vehículo y a tu nombre.${mc.motivo ? ' Motivo: ' + esc(mc.motivo) + '.' : ''}</div><div class="small muted">Tu vehículo: ${esc(vp.patente)} · ${esc(vp.modelo)}</div><button class="big-btn alt" data-ch="cvFin">Volver a mi vehículo (${esc(vp.patente)})</button></div>`;
@@ -477,6 +479,8 @@ function renderChofer() {
     ${bloqueo ? `<p class="aviso-rel">${bloqueo}</p>` : ''}
     <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(vp.patente)}<div><div class="small muted">Tu vehículo</div><strong>${esc(vp.modelo)}</strong></div></div>
     <button class="big-btn" data-ch="terminarCambio"${bloqueo ? ' disabled' : ''}>Volver a mi vehículo</button>`;
+  } else if (p === 'estr') {
+    h = estrellasPantalla(back);
   } else if (p === 'resp') {
     const l = E.respuestas || [];
     h = `${back}<h3>Avisos de administración</h3><p class="small muted" style="margin-top:-4px">Respuestas a tus novedades y recorridos o servicios asignados, de los últimos 30 días.</p>
@@ -566,6 +570,7 @@ const accChofer = {
   home: () => { irA('home'); recargarChofer(); },
   perfil: () => irA('perfil'),
   resp: () => irA('resp'),
+  estr: () => { irA('estr'); cargarEstrellas(true); },
   respOk: d => { const n = (A.est.respuestas || []).find(x => String(x.id) === String(d.id) && (x.clase || 'novedad') === (d.clase || 'novedad')); if (!n) return; avisoVer(n).catch(e => toast(traducirError(e), 5000)); n.respuesta_vista = new Date().toISOString(); renderChofer(); },
   cvIni: () => irA('cvIni'), cvFin: () => irA('cvFin'),
   iniciarCambio: () => ocupado(async () => {

@@ -99,6 +99,7 @@ class SupaDB {
   async relevos(desde, hasta) { return this._all(() => this.sb.from('relevos').select('*').or(`and(inicio.gte."${desde}",inicio.lt."${hasta}"),fin.is.null`).order('inicio')); }
   async iniciarRelevo(o) { return this._d(await this.sb.from('relevos').insert(o).select().single()); }
   async iniciarCambio(o) { return this._d(await this.sb.from('cambios_vehiculo').insert(o).select().single()); }
+  async estrellasDatos(desde, hasta) { return this._d(await this.sb.rpc('estrellas_datos', { p_desde: desde, p_hasta: hasta })) || []; }
   async avisoVisto(clase, id) { this._d(await this.sb.rpc('aviso_visto', { p_clase: clase || 'novedad', p_id: String(id) })); }
   // Se manda la hora de fin (el servidor pone la suya): un pedido sin datos no actualiza nada
   async terminarCambio(id, o) { return this._d(await this.sb.from('cambios_vehiculo').update({ fin: new Date().toISOString(), ...(o || {}) }).eq('id', id).select().single()); }
@@ -452,6 +453,22 @@ class DemoDB {
     return (this.s.vehiculos.find(v => v.id === vid) || {}).chofer_nombre;
   }
   // Cambio de vehículo (demo): mismas reglas que el servidor
+  // Estrellas del mes (demo): mismos datos que estrellas_datos() del servidor
+  async estrellasDatos(desde, hasta) {
+    const S = this.s, s = await this.sesion(), D = new Date(desde), H = new Date(hasta), en = x => { if (!x) return false; const t = new Date(x); return t >= D && t < H; }, ahora = Date.now(), corte = new Date('2026-12-05T13:00:00Z'), sa = S.sinAcceso || [];
+    const vs = S.vehiculos.filter(v => !sa.includes(v.id) && s && (s.rol === 'admin' || v.id === s.vehiculo_id));
+    return clone(vs.map(v => {
+      const yo = 'u-' + v.id, de = l => (l || []).filter(x => x.chofer_id === yo);
+      const tu = de(S.turnos).filter(t => en(t.inicio)), tc = tu.filter(t => t.fin), ma = de(S.marcas).filter(m => en(m.hora)), va = de(S.vales).filter(x => en(x.inicio) && x.fin), ca = de(S.cargas).filter(x => en(x.hora)), nv = de(S.novedades).filter(x => en(x.hora));
+      const av = de(S.novedades).filter(x => en(x.revisada) && !x.respuesta_vista).length + de(S.vales).filter(x => en(x.asignado) && !x.aviso_visto).length + de(S.marcas).filter(x => en(x.asignado) && !x.aviso_visto).length;
+      const tl = de(S.vales).filter(x => en(x.inicio) && new Date(x.inicio) >= corte && x.tramo_libre && !Number(x.km) && !x.recorrido_id).length + de(S.marcas).filter(x => en(x.hora) && new Date(x.hora) >= corte && !x.servicio_id && !Number(x.km)).length;
+      return { usuario: yo, nombre: v.chofer_nombre, vehiculo_id: v.id, patente: v.patente, tipo: v.tipo, perfil_foto: !!v.chofer_foto, carnet: !!(v.carnet_frente && v.carnet_dorso), carnet_vence: v.carnet_vence || null, vtv: !!v.vtv_foto, vtv_vence: v.vtv_vence || null, seguro: !!v.seguro_foto, seguro_vence: v.seguro_vence || null,
+        turnos: tc.length, turnos_fotos: tc.filter(t => t.foto_ini && t.foto_fin).length, turnos_check: tc.filter(t => (S.checks || []).some(c => c.turno_id === t.id)).length,
+        turnos_largos: tu.filter(t => (t.fin ? new Date(t.fin) : ahora) - new Date(t.inicio) > 16 * 36e5).length,
+        vales: va.length, vales_foto: va.filter(x => x.foto).length, marcas: ma.length, turnos_con_marca: tc.filter(t => ma.some(m => m.hora >= t.inicio && m.hora <= t.fin)).length,
+        cargas: ca.length, cargas_ok: ca.filter(x => x.foto && x.odometro != null).length, novedades: nv.length, emergencias: nv.filter(x => x.emergencia).length, avisos_sin_leer: av, tramos_sin_km: tl };
+    }));
+  }
   async avisoVisto(clase, id) { const ahora = new Date().toISOString(), S = this.s;
     if (!clase || clase === 'novedad') { const n = S.novedades.find(x => x.id === id); if (n && n.revisada && !n.respuesta_vista) n.respuesta_vista = ahora; }
     else { const x = (clase === 'vale' ? S.vales : S.marcas).find(z => String(z.id) === String(id)); if (x && x.asignado && !x.aviso_visto) x.aviso_visto = ahora; }

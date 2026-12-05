@@ -24,7 +24,10 @@ function fichaEmpresas() {
 }
 function fichaOpciones(q) {
   const n = normNom(q), np = normPat(q), tok = n.split(' ').filter(Boolean); if (n.length < 2) return [];
-  const has = t => { const x = normNom(t); return tok.every(k => x.includes(k)); }, out = [];
+  // Coincide si cada palabra buscada está en el texto, o se parece a una palabra del texto (un error de tipeo: "pralog" encuentra "Pralong")
+  const lev = (a, b) => { const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+  const parecido = (k, w) => k.length >= 4 && (lev(k, w) <= (k.length >= 7 ? 2 : 1) || lev(k, w.slice(0, k.length)) <= 1);
+  const has = t => { const x = normNom(t), ws = x.split(/[^a-z0-9]+/).filter(Boolean); return tok.every(k => x.includes(k) || ws.some(w => parecido(k, w))); }, out = [];
   A.cat.vehiculos.filter(v => (np.length >= 2 && normPat(v.patente).includes(np)) || has(v.modelo || '')).forEach(v => out.push({ tipo: 'veh', val: v.id, tit: v.patente, sub: [v.modelo, v.chofer_nombre].filter(Boolean).join(' · ') }));
   fichaNombres().filter(has).sort((a, b) => a.localeCompare(b)).forEach(c => { const vs = A.cat.vehiculos.filter(v => FI.nom(v.chofer_nombre) === FI.nom(c)); out.push({ tipo: 'ch', val: c, tit: c, sub: vs.length ? 'Titular de ' + vs.map(v => v.patente).join(', ') : 'Chofer' }); });
   fichaEmpresas().filter(has).sort((a, b) => a.localeCompare(b)).forEach(e => out.push({ tipo: 'emp', val: e, tit: e, sub: 'Empresa o cliente' }));
