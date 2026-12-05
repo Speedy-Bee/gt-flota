@@ -16,6 +16,7 @@ function traducirError(e) {
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'Sin conexión con el servidor. Revisá internet e intentá de nuevo.';
   if (/turnos_check/.test(m)) return 'El kilometraje de cierre no puede ser menor al de inicio.';
   if (/coerce the result to a single JSON object/i.test(m)) return 'No se pudo guardar: no se encontró el registro o no tenés permiso. Tocá Actualizar y probá de nuevo.';
+  if (/_odo_6|checks_km_6/i.test(m)) return 'El kilometraje tiene como máximo 6 números (hasta 999.999). Revisá que no sobre ningún número.';
   if (/relevos_uno_abierto/i.test(m)) return 'Ya hay un relevo en curso en ese vehículo.';
   if (/cambios_uno_por_vehiculo/i.test(m)) return 'Ese vehículo ya lo está usando otro chofer.';
   if (/cambios_uno_por_chofer/i.test(m)) return 'Ya estás usando otro vehículo. Primero volvé al tuyo.';
@@ -97,7 +98,7 @@ class SupaDB {
   async relevos(desde, hasta) { return this._all(() => this.sb.from('relevos').select('*').or(`and(inicio.gte."${desde}",inicio.lt."${hasta}"),fin.is.null`).order('inicio')); }
   async iniciarRelevo(o) { return this._d(await this.sb.from('relevos').insert(o).select().single()); }
   async iniciarCambio(o) { return this._d(await this.sb.from('cambios_vehiculo').insert(o).select().single()); }
-  async respuestaVista(id) { this._d(await this.sb.rpc('respuesta_vista', { p_id: id })); }
+  async avisoVisto(clase, id) { this._d(await this.sb.rpc('aviso_visto', { p_clase: clase || 'novedad', p_id: String(id) })); }
   // Se manda la hora de fin (el servidor pone la suya): un pedido sin datos no actualiza nada
   async terminarCambio(id, o) { return this._d(await this.sb.from('cambios_vehiculo').update({ fin: new Date().toISOString(), ...(o || {}) }).eq('id', id).select().single()); }
   async terminarRelevo(id, o) { return this._d(await this.sb.from('relevos').update(o).eq('id', id).select().single()); }
@@ -121,8 +122,8 @@ class SupaDB {
       s.from('relevos').select('*').is('fin', null).order('inicio'),
       s.from('relevos').select('*').gte('inicio', h).order('inicio'),
       s.from('cambios_vehiculo').select('*').is('fin', null),
-      s.rpc('mis_respuestas')].map(p => p.then(r => this._d(r))));
-    return { turno, cierre, vale, ultimoCheck, uso, ultimoUso, adicional, cambios: cambios || [], respuestas: respuestas || [], ...elegirRelevo(relevo || [], vid), hoy: { vales, cargas, marcas, novedades, usos, adicionales, relevos } };
+      s.rpc('mis_avisos')].map(p => p.then(r => this._d(r))));
+    return { turno, cierre, vale, ultimoCheck, uso, ultimoUso, adicional, cambios: cambios || [], respuestas: (respuestas || []).map(avisoNorm), ...elegirRelevo(relevo || [], vid), hoy: { vales, cargas, marcas, novedades, usos, adicionales, relevos } };
   }
   async valesDeTurno(turnoId) { return this._d(await this.sb.from('vales').select('*').eq('turno_id', turnoId).order('inicio')); }
   async abrirTurno(o) {
@@ -347,6 +348,8 @@ function demoFoto(tipo) {
 }
 
 // Relevos abiertos que ve el chofer: en su vehículo o iniciados por él. "relevo" es el de su vehículo (cambia el nombre de lo que carga).
+// Aviso de administración al chofer (respuesta a una novedad o recorrido/servicio asignado), con los nombres de siempre
+const avisoNorm = a => ({ clase: a.clase || 'novedad', id: a.id, hora: a.hora, revisada: a.respondido, resolucion: a.resolucion || '', nota_admin: a.nota || '', tipo: a.titulo, titulo: a.titulo, descripcion: a.clase === 'novedad' ? a.detalle : '', tramo: a.clase === 'marca' ? a.detalle : '', km: a.clase === 'vale' ? Number(a.detalle) || 0 : null, respuesta_vista: a.visto });
 const elegirRelevo = (l, vid) => ({ relevos: l, relevo: l.find(r => r.vehiculo_id === vid) || null });
 const normNom = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 // Cambios de vehículo de ejemplo (un chofer usa por unos días el vehículo de otro)
@@ -444,7 +447,10 @@ class DemoDB {
     return (this.s.vehiculos.find(v => v.id === vid) || {}).chofer_nombre;
   }
   // Cambio de vehículo (demo): mismas reglas que el servidor
-  async respuestaVista(id) { const n = this.s.novedades.find(x => x.id === id); if (n && n.revisada && !n.respuesta_vista) { n.respuesta_vista = new Date().toISOString(); this._save(); this._emit(); } }
+  async avisoVisto(clase, id) { const ahora = new Date().toISOString(), S = this.s;
+    if (!clase || clase === 'novedad') { const n = S.novedades.find(x => x.id === id); if (n && n.revisada && !n.respuesta_vista) n.respuesta_vista = ahora; }
+    else { const x = (clase === 'vale' ? S.vales : S.marcas).find(z => String(z.id) === String(id)); if (x && x.asignado && !x.aviso_visto) x.aviso_visto = ahora; }
+    this._save(); this._emit(); }
   async iniciarCambio(o) {
     const S = this.s, s = await this.sesion(); if (!s || s.rol !== 'chofer') throw new Error('Solo un chofer puede cambiar de vehículo.');
     const propio = s.vehiculo_id, yo = 'u-' + propio, v = S.vehiculos.find(x => x.id === o.vehiculo_id), vp = S.vehiculos.find(x => x.id === propio);
@@ -485,7 +491,11 @@ class DemoDB {
     const cerr = S.turnos.filter(t => t.vehiculo_id === vid && t.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop() || null;
     const uc = S.checks.filter(c => c.vehiculo_id === vid).sort((a, b) => a.hora.localeCompare(b.hora)).pop() || null;
     const uUso = (S.usos || []).filter(u => u.vehiculo_id === vid && u.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop() || null;
-    return clone({ turno: S.turnos.find(t => t.vehiculo_id === vid && !t.fin) || null, cierre: cerr, uso: S.usos.find(u => u.vehiculo_id === vid && !u.fin) || null, ultimoUso: uUso, adicional: S.adicionales.find(x => x.vehiculo_id === vid && !x.fin) || null, cambios: S.cambios.filter(c => !c.fin), respuestas: (() => { let s = null; try { s = JSON.parse(localStorage.getItem(this.ks)); } catch (e) { } const yo = s && 'u-' + s.vehiculo_id, lim = Date.now() - 30 * 864e5; return S.novedades.filter(n => n.chofer_id === yo && n.revisada && new Date(n.revisada) > lim).sort((a, b) => b.revisada.localeCompare(a.revisada)).slice(0, 30); })(), ...elegirRelevo(S.relevos.filter(x => !x.fin && (x.vehiculo_id === vid || x.chofer_id === 'u-' + vid)), vid), vale: S.vales.find(v => v.vehiculo_id === vid && !v.fin) || null, ultimoCheck: uc,
+    return clone({ turno: S.turnos.find(t => t.vehiculo_id === vid && !t.fin) || null, cierre: cerr, uso: S.usos.find(u => u.vehiculo_id === vid && !u.fin) || null, ultimoUso: uUso, adicional: S.adicionales.find(x => x.vehiculo_id === vid && !x.fin) || null, cambios: S.cambios.filter(c => !c.fin), respuestas: (() => { let s = null; try { s = JSON.parse(localStorage.getItem(this.ks)); } catch (e) { } const yo = s && 'u-' + s.vehiculo_id, lim = Date.now() - 30 * 864e5; const sv = id => (S.servicios || []).find(x => x.id === id) || {}; return [
+      ...S.novedades.filter(n => n.chofer_id === yo && n.revisada && new Date(n.revisada) > lim).map(n => ({ clase: 'novedad', id: n.id, hora: n.hora, respondido: n.revisada, resolucion: n.resolucion || '', nota: n.nota_admin || '', titulo: n.tipo, detalle: n.descripcion || '', visto: n.respuesta_vista || null })),
+      ...S.vales.filter(v => v.chofer_id === yo && v.asignado && new Date(v.asignado) > lim).map(v => ({ clase: 'vale', id: v.id, hora: v.inicio, respondido: v.asignado, resolucion: 'asignado', nota: v.nota_admin || '', titulo: v.descripcion, detalle: String(v.km || 0), visto: v.aviso_visto || null })),
+      ...S.marcas.filter(m => m.chofer_id === yo && m.asignado && new Date(m.asignado) > lim).map(m => ({ clase: 'marca', id: m.id, hora: m.hora, respondido: m.asignado, resolucion: 'asignado', nota: m.nota_admin || '', titulo: sv(m.servicio_id).empresa || m.tramo || 'Servicio', detalle: m.tramo || '', visto: m.aviso_visto || null }))
+    ].sort((a, b) => String(b.respondido).localeCompare(String(a.respondido))).slice(0, 40).map(avisoNorm); })(), ...elegirRelevo(S.relevos.filter(x => !x.fin && (x.vehiculo_id === vid || x.chofer_id === 'u-' + vid)), vid), vale: S.vales.find(v => v.vehiculo_id === vid && !v.fin) || null, ultimoCheck: uc,
       hoy: { vales: S.vales.filter(v => v.vehiculo_id === vid && v.inicio >= hi), cargas: S.cargas.filter(c => c.vehiculo_id === vid && c.hora >= hi), marcas: S.marcas.filter(m => m.vehiculo_id === vid && m.hora >= hi), novedades: S.novedades.filter(n => n.vehiculo_id === vid && n.hora >= hi), usos: S.usos.filter(u => u.vehiculo_id === vid && u.inicio >= hi), adicionales: S.adicionales.filter(x => x.vehiculo_id === vid && x.inicio >= hi), relevos: S.relevos.filter(x => (x.vehiculo_id === vid || x.chofer_id === 'u-' + vid) && x.inicio >= hi) } });
   }
   async valesDeTurno(id) { return clone(this.s.vales.filter(v => v.turno_id === id)); }
@@ -510,7 +520,7 @@ class DemoDB {
     Object.assign(t, o); this._save(); this._emit(); return clone(t);
   }
   async iniciarVale(o) {
-    if (o.tramo_libre) o = { ...o, km: 0, recorrido_id: null, tipo: 'km' };
+    if (o.tramo_libre) { const k = Number(o.km) || 0; if (k < 0 || k > 2000) throw new Error('Los km del tramo tienen que estar entre 0 y 2.000.'); o = { ...o, km: k, recorrido_id: null, tipo: 'km' }; }
     if (this.s.vales.some(v => v.vehiculo_id === o.vehiculo_id && !v.fin)) throw new Error('Ya hay un viaje en curso para este vehículo.');
     if ((this.s.adicionales || []).some(x => x.vehiculo_id === o.vehiculo_id && !x.fin)) throw new Error('Hay un viaje adicional en curso. Finalizalo antes de empezar otro viaje.');
     const v = { id: this.s.nVale++, inicio: new Date().toISOString(), fin: null, foto: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: this._nombre(o.vehiculo_id), ...o };
@@ -636,6 +646,7 @@ class DemoDB {
     if (tabla === 'vehiculos' && arr.some(v => v.id !== o.id && normPat(v.patente) === normPat(o.patente))) throw new Error('Ya existe un vehículo con esa patente.');
     if (o.id != null) { const x = arr.find(x => String(x.id) === String(o.id)); if (!x) throw new Error('No se pudo guardar (ya no existe).'); const soloRevision = tabla === 'novedades' && Object.keys(o).every(k => ['id', 'revisada', 'nota_admin', 'resolucion'].includes(k));
       if (tabla === 'novedades' && ['revisada', 'nota_admin', 'resolucion'].some(k => k in o && o[k] !== x[k])) o.respuesta_vista = null;
+      if ((tabla === 'vales' || tabla === 'marcas') && ['asignado', 'nota_admin'].some(k => k in o && o[k] !== x[k])) o.aviso_visto = null;
       Object.assign(x, o, ['turnos', 'vales', 'cargas', 'marcas', 'checks', 'novedades', 'usos', 'adicionales', 'relevos', 'cambios_vehiculo'].includes(tabla) && !soloRevision ? { editado: new Date().toISOString() } : {}); o = x; }
     else {
       o = { ...o, id: tabla.slice(0, 3) + '-' + uid() };

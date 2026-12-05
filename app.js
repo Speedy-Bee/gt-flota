@@ -21,7 +21,8 @@ const telEmergencia = () => String((A.cat && A.cat.config && A.cat.config.telefo
 const USO_MOTIVOS = [['taller', 'Llevar al taller o al service'], ['lavado', 'Lavado'], ['combustible', 'Cargar combustible'], ['traslado', 'Traslado a la base o a casa'], ['tramite', 'Trámite o gestión'], ['auxilio', 'Auxilio a otra unidad'], ['otro', 'Otro motivo']];
 const usoMotivo = k => (USO_MOTIVOS.find(t => t[0] === k) || [k, 'Uso fuera de turno'])[1];
 // Último odómetro conocido: cierre de turno o fin de un uso fuera de turno
-function ultimoReg(E) { const c = E.cierre, u = E.ultimoUso; if (u && (!c || u.odo_fin >= c.odo_fin)) return { odo: u.odo_fin, hora: u.fin, txt: 'fin del uso fuera de turno' }; return c ? { odo: c.odo_fin, hora: c.fin, txt: 'último cierre de turno' } : null; }
+// Kilometrajes viejos de 7 números (error de tipeo) no cuentan como "último registrado"
+function ultimoReg(E) { const ok = x => x && Number(x.odo_fin) <= 999999 ? x : null, c = ok(E.cierre), u = ok(E.ultimoUso); if (u && (!c || u.odo_fin >= c.odo_fin)) return { odo: u.odo_fin, hora: u.fin, txt: 'fin del uso fuera de turno' }; return c ? { odo: c.odo_fin, hora: c.fin, txt: 'último cierre de turno' } : null; }
 // ---- Charlas de seguridad ----
 const CH_TIPOS = { charla: 'Charla de seguridad', capacitacion: 'Capacitación', simulacro: 'Simulacro', evento: 'Evento' };
 // abierta: se puede registrar (desde 1 h antes hasta 6 h después de terminar) · proxima · cerrada · asistio
@@ -270,18 +271,27 @@ async function reentrarChofer(msg) {
 // Respuesta de administración a una novedad: [texto, color de etiqueta]
 const RESOL = { ok: ['Revisada · todo OK', 'ok'], autorizado: ['Autorizado', 'ok'], no_autorizado: ['No autorizado', 'w'], consultar: ['Pasá por la oficina o llamá', 'a'], '': ['Revisada', 'ok'] };
 const resolTxt = n => (RESOL[n.resolucion || ''] || RESOL[''])[0];
+// Km de un tramo escrito a mano: obligatorio, entre 1 y 2.000
+function kmTramo(v) { const k = parseInt(v, 10); if (!(k >= 1 && k <= 2000)) throw new Error('Cargá cuántos km tiene el tramo (entre 1 y 2.000).'); return k; }
+// Texto de cada aviso de administración: respuesta a una novedad, o recorrido / servicio asignado
+function avisoInfo(n) {
+  if (n.clase === 'vale') return { cab: 'Administración asignó el recorrido de tu viaje', tit: 'Recorrido asignado', c: 'ok', det: `${n.titulo || ''}${n.km ? ' · ' + nf(n.km) + ' km' : ''} · viaje del ${fFecha(n.hora)} a las ${fHora(n.hora)}`, corto: `${n.titulo || 'Recorrido'}${n.km ? ' (' + nf(n.km) + ' km)' : ''}` };
+  if (n.clase === 'marca') return { cab: 'Administración asignó el servicio', tit: 'Servicio asignado', c: 'ok', det: `${n.titulo || ''}${n.tramo && n.tramo !== n.titulo ? ' · ' + n.tramo : ''} · ${fFecha(n.hora)} a las ${fHora(n.hora)}`, corto: n.titulo || 'Servicio' };
+  const [t, c] = RESOL[n.resolucion || ''] || RESOL['']; return { cab: 'Administración revisó tu novedad', tit: t, c, det: `${novTipo(n.tipo)} del ${fFecha(n.hora)} a las ${fHora(n.hora)}`, corto: `${t} (${novTipo(n.tipo)})` };
+}
+const avisoVer = n => A.db.avisoVisto(n.clase, n.id).then(() => { n.respuesta_vista = new Date().toISOString(); });
 // Avisa (sonido, vibración, mensaje y notificación de Android) cuando llega una respuesta nueva
 function avisarRespuestas() {
   const nuevas = ((A.est && A.est.respuestas) || []).filter(n => !n.respuesta_vista);
   let vistas = []; try { vistas = JSON.parse(localStorage.getItem('gtflota-resp-avisadas') || '[]'); } catch (e) { }
-  const clave = n => n.id + '|' + n.revisada + '|' + n.resolucion + '|' + n.nota_admin, sin = nuevas.filter(n => !vistas.includes(clave(n)));
+  const clave = n => (n.clase || 'novedad') + ':' + n.id + '|' + n.revisada + '|' + n.resolucion + '|' + n.nota_admin, sin = nuevas.filter(n => !vistas.includes(clave(n)));
   if (!sin.length) return;
   localStorage.setItem('gtflota-resp-avisadas', JSON.stringify([...vistas, ...sin.map(clave)].slice(-100)));
-  const n = sin[0], txt = `${resolTxt(n)}${n.nota_admin ? ': ' + n.nota_admin : ''} (${novTipo(n.tipo)})`;
+  const n = sin[0], I = avisoInfo(n), txt = `${I.corto}${n.nota_admin ? ' · "' + n.nota_admin + '"' : ''}${sin.length > 1 ? ` (y ${sin.length - 1} más)` : ''}`;
   try { navigator.vibrate && navigator.vibrate([80, 60, 80]); } catch (e) { }
   try { const c = new (window.AudioContext || window.webkitAudioContext)(); [[784, 0], [1047, .12]].forEach(([f, t]) => { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f; g.gain.setValueAtTime(.15, c.currentTime + t); g.gain.exponentialRampToValueAtTime(.001, c.currentTime + t + .25); o.connect(g).connect(c.destination); o.start(c.currentTime + t); o.stop(c.currentTime + t + .3); }); } catch (e) { }
-  toast('📩 Administración respondió tu novedad: ' + txt, 7000);
-  if (window.GT && typeof window.GT.notificar === 'function') try { window.GT.notificar('Administración respondió tu novedad', txt); } catch (e) { }
+  toast('📩 ' + I.cab + ': ' + txt, 7000);
+  if (window.GT && typeof window.GT.notificar === 'function') try { window.GT.notificar(I.cab, txt); } catch (e) { }
 }
 const REL_MOTIVOS = ['Enfermedad', 'Franco', 'Vacaciones', 'Trámite personal', 'Licencia', 'Otro'];
 function choferesFlota(prim) { prim = prim || A.vid; return A.cat.vehiculos.filter(x => x.activo !== false && (x.chofer_nombre || '').trim()).map(x => ({ nombre: x.chofer_nombre.trim(), vid: x.id })).sort((a, b) => (b.vid === prim) - (a.vid === prim) || (b.vid === A.vid) - (a.vid === A.vid) || a.nombre.localeCompare(b.nombre)); }
@@ -319,8 +329,8 @@ function renderChofer() {
     if (mc) h += `<div class="vcard on cambio-card"><div class="small muted">Cambio de vehículo desde el ${fFecha(mc.inicio)} a las ${fHora(mc.inicio)}${mc.hasta_previsto ? ' · hasta ' + (diaKey(mc.hasta_previsto) === diaKey(new Date()) ? 'hoy' : fFecha(mc.hasta_previsto)) + ' ' + fHora(mc.hasta_previsto) + ' (previsto)' : ''}</div><strong>Estás usando ${esc(v.patente)}${mc.titular_nombre ? ', el vehículo de ' + esc(mc.titular_nombre) : ''}</strong><div class="small">Lo que cargues queda en este vehículo y a tu nombre.${mc.motivo ? ' Motivo: ' + esc(mc.motivo) + '.' : ''}</div><div class="small muted">Tu vehículo: ${esc(vp.patente)} · ${esc(vp.modelo)}</div><button class="big-btn alt" data-ch="cvFin">Volver a mi vehículo (${esc(vp.patente)})</button></div>`;
     if (ajeno) h += `<div class="vcard cambio-card ajeno"><strong>${esc(ajeno.chofer_nombre || 'Otro chofer')} está usando tu vehículo</strong><div class="small">Desde el ${fFecha(ajeno.inicio)} a las ${fHora(ajeno.inicio)}${ajeno.hasta_previsto ? ', hasta el ' + fFecha(ajeno.hasta_previsto) + ' (previsto)' : ''}${ajeno.motivo ? ' · ' + esc(ajeno.motivo) : ''}. Lo que cargue queda a su nombre.</div></div>`;
     const resps = E.respuestas || [], sinLeer = resps.filter(n => !n.respuesta_vista);
-    sinLeer.slice(0, 3).forEach(n => { const [t, c] = RESOL[n.resolucion || ''] || RESOL['']; h += `<div class="vcard resp-card t-${c}"><div class="small muted">📩 Administración revisó tu novedad · ${fFecha(n.revisada)} ${fHora(n.revisada)}</div><strong class="resp-tit">${esc(t)}</strong><div class="small">${esc(novTipo(n.tipo))} del ${fFecha(n.hora)} a las ${fHora(n.hora)}</div>${n.nota_admin ? `<p class="resp-nota">"${esc(n.nota_admin)}"</p>` : ''}<button class="btn" data-ch="respOk" data-id="${n.id}">Entendido</button></div>`; });
-    if (sinLeer.length > 3 || (resps.length && !sinLeer.length)) h += `<button class="link resp-link" data-ch="resp">📩 Respuestas de administración${sinLeer.length > 3 ? ` (${sinLeer.length} sin leer)` : ''} ›</button>`;
+    sinLeer.slice(0, 3).forEach(n => { const I = avisoInfo(n); h += `<div class="vcard resp-card t-${I.c}"><div class="small muted">📩 ${I.cab} · ${fFecha(n.revisada)} ${fHora(n.revisada)}</div><strong class="resp-tit">${esc(I.tit)}</strong><div class="small">${esc(I.det)}</div>${n.nota_admin ? `<p class="resp-nota">"${esc(n.nota_admin)}"</p>` : ''}<button class="btn" data-ch="respOk" data-clase="${n.clase || 'novedad'}" data-id="${n.id}">Entendido</button></div>`; });
+    if (sinLeer.length > 3 || (resps.length && !sinLeer.length)) h += `<button class="link resp-link" data-ch="resp">📩 Avisos de administración${sinLeer.length > 3 ? ` (${sinLeer.length} sin leer)` : ''} ›</button>`;
     DOCS.forEach(D => { const dv = D.k === 'carnet' ? vp : v, e = estadoVence(dv[D.vence]); if (e && (e.vencido || e.pronto)) h += `<button class="vcard carnet-aviso${e.vencido ? ' mal' : ''}" data-ch="perfil"><strong>${D.art}${dv !== vp && D.k !== 'carnet' ? ' (' + esc(dv.patente) + ')' : ''} ${e.vencido ? `está vencid${D.fem ? 'a' : 'o'}` : 'vence ' + enDias(e.d)}</strong><span class="small">${e.vencido ? 'Venció' : 'Vence'} el ${fFecha(dv[D.vence] + 'T12:00')}. Cuando l${D.fem ? 'a' : 'o'} renueves, cargá la foto nueva acá.</span></button>`; });
     const chs = (A.mc && A.mc.charlas) || [], abierta = chs.find(c => estadoCharla(c).e === 'abierta'), prox = chs.find(c => estadoCharla(c).e === 'proxima');
     if (abierta) h += tarjetaCharla(abierta, true);
@@ -350,7 +360,7 @@ function renderChofer() {
     h = `${back}<h3>Check pre-uso</h3><p class="small muted" style="margin-top:-4px">${esc(v.patente)} · Revisá cada punto antes de salir. Es obligatorio para iniciar el turno.</p>
     <label class="field"><span>Turno laboral</span><select id="tlab">${TURNOS_LAB.map(x => `<option${A.tmp.tlab === x ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
     <div class="cklist">${CHECK_ITEMS.map(([k, l]) => `<div class="ckrow"><span>${l}</span><div class="ckbtn"><button data-ck="${k}" data-v="1" aria-pressed="${it[k] === true}">Cumple</button><button class="no" data-ck="${k}" data-v="0" aria-pressed="${it[k] === false}">No cumple</button></div></div>`).join('')}</div>
-    <div class="form-grid" style="margin-top:8px"><label class="field"><span>Km del último service</span><input id="ksv" type="number" inputmode="numeric" value="${tv('ksv')}"></label><label class="field"><span>Próximo service (km)</span><input id="kps" type="number" inputmode="numeric" value="${tv('kps')}"></label></div>
+    <div class="form-grid" style="margin-top:8px"><label class="field"><span>Km del último service</span><input id="ksv" type="number" inputmode="numeric" data-odo max="999999" value="${tv('ksv')}"></label><label class="field"><span>Próximo service (km)</span><input id="kps" type="number" inputmode="numeric" data-odo max="999999" value="${tv('kps')}"></label></div>
     ${vencido ? `<div class="vcard" style="border-color:#d9480f"><strong style="color:var(--warn)">Service vencido:</strong> el último cierre fue con ${nf(u.odo_fin)} km. Avisale a administración.</div>` : ''}
     <label class="field"><span>Observaciones (obligatorio si algo no cumple)</span><textarea id="obs" rows="3" placeholder="Ej.: ruido en el tren delantero, luz trasera izquierda quemada">${tv('obs')}</textarea></label>
     ${campoFoto('Foto de lo observado (opcional)', 0, 'fotoCheck')}
@@ -359,12 +369,12 @@ function renderChofer() {
     const u = ultimoReg(E), it = A.tmp.items || {}, nNo = Object.values(it).filter(x => x === false).length;
     h = `<button class="link" data-ch="volverCheck">← Volver al check</button><h3>Iniciar turno</h3>
     <div class="vcard ${nNo ? '' : 'on'}"><strong>Check pre-uso:</strong> ${CHECK_ITEMS.length - nNo} cumple${nNo ? ` · <span style="color:var(--warn);font-weight:700">${nNo} no cumple</span>` : ' · todo en orden'}</div>
-    <label class="field"><span>Kilometraje del tablero</span><input class="odoin" id="odo" type="number" inputmode="numeric" placeholder="${u ? u.odo : ''}" value="${tv('odo')}"></label>
+    <label class="field"><span>Kilometraje del tablero</span><input class="odoin" id="odo" type="number" inputmode="numeric" data-odo max="999999" placeholder="${u ? u.odo : ''}" value="${tv('odo')}"></label>
     ${u ? `<p class="small muted" style="margin-top:-6px">${u.txt[0].toUpperCase() + u.txt.slice(1)}: ${nf(u.odo)} km (${fFecha(u.hora)} ${fHora(u.hora)})</p>` : ''}${campoFoto('Foto del tablero (recomendada)')}
     <button class="big-btn" data-ch="abrirTurno">Iniciar turno</button><p class="small muted">Se guarda la hora y, durante el turno, la app comparte la ubicación del vehículo.</p>`;
   } else if (p === 'tFin' && tu) {
     h = `${back}<h3>Cerrar turno</h3><div class="vcard small">Inicio ${fHora(tu.inicio)} · odómetro ${ODO(tu.odo_ini)}</div>
-    <label class="field"><span>Kilometraje del tablero ahora</span><input class="odoin" id="odo" type="number" inputmode="numeric" value="${tv('odo')}"></label><div id="kmprev" class="small muted"></div>
+    <label class="field"><span>Kilometraje del tablero ahora</span><input class="odoin" id="odo" type="number" inputmode="numeric" data-odo max="999999" value="${tv('odo')}"></label><div id="kmprev" class="small muted"></div>
     ${campoFoto('Foto del tablero (recomendada)')}<button class="big-btn" data-ch="cerrarTurno">Cerrar turno</button>`;
   } else if (p === 'nuevo' && auto && tu) {
     const op = r => `<button class="opt" data-rec="${r.id}" aria-pressed="${A.tmp.rec === r.id}"><span>${esc(recNombre(r))}</span><span class="muted nw">${nf(r.km)} km</span></button>`;
@@ -375,8 +385,8 @@ function renderChofer() {
     const sel = R(A.tmp.rec);
     h = `${back}<h3>Nuevo viaje</h3>`;
     if (A.tmp.libre) {
-      h += `<div class="vcard"><strong>Tramo que no está en la lista</strong><p class="small muted" style="margin:4px 0 8px">Escribí desde dónde salís y a dónde vas. Administración lo revisa y le carga los km.</p>
-      <div class="form-grid"><label class="field"><span>Desde</span><input id="lori" maxlength="80" list="lugares" value="${tv('lori')}" placeholder="Ej.: Eldorado"></label><label class="field"><span>Hasta</span><input id="ldes" maxlength="80" list="lugares" value="${tv('ldes')}" placeholder="Ej.: Colonia Victoria"></label></div>
+      h += `<div class="vcard"><strong>Tramo que no está en la lista</strong><p class="small muted" style="margin:4px 0 8px">Escribí desde dónde salís, a dónde vas y cuántos km tiene más o menos. Administración lo revisa y te avisa.</p>
+      <div class="form-grid"><label class="field"><span>Desde</span><input id="lori" maxlength="80" list="lugares" value="${tv('lori')}" placeholder="Ej.: Eldorado"></label><label class="field"><span>Hasta</span><input id="ldes" maxlength="80" list="lugares" value="${tv('ldes')}" placeholder="Ej.: Colonia Victoria"></label><label class="field full"><span>¿Cuántos km tiene el tramo?</span><input id="lkm" type="number" inputmode="numeric" data-kmtramo min="1" max="2000" value="${tv('lkm')}" placeholder="Ej.: 35"></label></div>
       <datalist id="lugares">${[...new Set(km.flatMap(r => [K(r.origen), K(r.destino)]))].sort().map(x => `<option>${esc(x)}</option>`).join('')}</datalist>
       <button class="link" data-ch="lista">← Volver a la lista de recorridos</button></div>`;
     } else {
@@ -402,8 +412,8 @@ function renderChofer() {
     const ss = misServicios(), hoyM = E.hoy.marcas || [];
     h = `${back}<h3>Marcar servicio</h3>${ss.length ? `<p class="small muted" style="margin-top:-4px">Elegí el servicio que estás haciendo y marcá el ingreso, la salida o una salida extra.</p>
     ${A.tmp.mlibre ? '' : ''}${ss.map(sv => { const mm = hoyM.filter(m => m.servicio_id === sv.id); return `<div class="vcard srv"><strong>${esc(sv.empresa)}</strong>${mm.length ? `<div class="small" style="margin-top:4px">Hoy: ${mm.map(m => `${esc(m.tipo)} ${fHora(m.hora)}`).join(' · ')}</div>` : ''}<div class="srv-btns">${['Ingreso', 'Salida', 'Extra'].map(x => `<button class="btn" data-marca="${x}" data-srv="${sv.id}">${x}</button>`).join('')}</div></div>`; }).join('')}` : '<p>Este vehículo no tiene un servicio fijo asignado.</p>'}
-    <div class="vcard srv libre"><strong>Otro servicio o tramo</strong><div class="small muted">Si el que estás haciendo no está en la lista, escribí el tramo. Administración lo revisa.</div>
-    <div class="form-grid" style="margin-top:8px"><label class="field"><span>Desde</span><input id="mori" maxlength="80" value="${tv('mori')}" placeholder="Ej.: Esperanza"></label><label class="field"><span>Hasta</span><input id="mdes" maxlength="80" value="${tv('mdes')}" placeholder="Ej.: Montecarlo"></label></div>
+    <div class="vcard srv libre"><strong>Otro servicio o tramo</strong><div class="small muted">Si el que estás haciendo no está en la lista, escribí el tramo y sus km. Administración lo revisa y te avisa.</div>
+    <div class="form-grid" style="margin-top:8px"><label class="field"><span>Desde</span><input id="mori" maxlength="80" value="${tv('mori')}" placeholder="Ej.: Esperanza"></label><label class="field"><span>Hasta</span><input id="mdes" maxlength="80" value="${tv('mdes')}" placeholder="Ej.: Montecarlo"></label><label class="field full"><span>¿Cuántos km tiene el tramo?</span><input id="mkm" type="number" inputmode="numeric" data-kmtramo min="1" max="2000" value="${tv('mkm')}" placeholder="Ej.: 35"></label></div>
     ${hoyM.filter(m => !m.servicio_id).length ? `<div class="small">Hoy: ${hoyM.filter(m => !m.servicio_id).map(m => `${esc(m.tipo)} ${esc(m.tramo || '')} ${fHora(m.hora)}`).join(' · ')}</div>` : ''}
     <div class="srv-btns">${['Ingreso', 'Salida', 'Extra'].map(x => `<button class="btn" data-marca="${x}" data-srv="libre">${x}</button>`).join('')}</div></div>`;
   } else if (p === 'comb') {
@@ -412,7 +422,7 @@ function renderChofer() {
     <label class="field"><span>Litros</span><input id="clt" type="number" inputmode="decimal" step="0.01" min="0" value="${tv('clt')}"></label>
     <label class="field"><span>Precio por litro ($)</span><input id="cpl" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Ej.: 2695" value="${tv('cpl')}"></label>
     <div id="ctot" class="stamp" ${totalComb() ? '' : 'hidden'}>${totalComb()}</div>
-    <label class="field"><span>Kilometraje del tablero</span><input id="codo" type="number" inputmode="numeric" min="0" value="${tv('codo')}"></label>
+    <label class="field"><span>Kilometraje del tablero</span><input id="codo" type="number" inputmode="numeric" data-odo max="999999" min="0" value="${tv('codo')}"></label>
     ${campoFoto('Foto del ticket (obligatoria)')}<button class="big-btn" data-ch="guardarComb" ${A.tmp.foto ? '' : 'disabled'}>Guardar carga</button>`;
   } else if (p === 'charlas') {
     const chs = (A.mc && A.mc.charlas) || [], act = chs.filter(c => ['abierta', 'proxima'].includes(estadoCharla(c).e)), pas = chs.filter(c => !['abierta', 'proxima'].includes(estadoCharla(c).e)).reverse();
@@ -430,12 +440,12 @@ function renderChofer() {
     <label class="field"><span>Cliente (empresa, escuela, hotel o particular)</span><input id="acli" maxlength="120" list="aclis" value="${tv('acli')}" placeholder="Ej.: Escuela Técnica N° 3"><datalist id="aclis">${(A.clientesAd || []).map(c => `<option>${esc(c)}</option>`).join('')}</datalist></label>
     <div class="form-grid"><label class="field"><span>Origen</span><input id="aori" maxlength="200" value="${tv('aori')}"></label><label class="field"><span>Destino</span><input id="ades" maxlength="200" value="${tv('ades')}"></label></div>
     <label class="field"><span>Pasajeros (uno por línea, opcional)</span><textarea id="apas" rows="3" placeholder="Nombre y apellido">${tv('apas')}</textarea></label>
-    <label class="field"><span>Kilometraje del tablero al salir</span><input class="odoin" id="aodo" type="number" inputmode="numeric" placeholder="${ult}" value="${tv('aodo')}"></label>
+    <label class="field"><span>Kilometraje del tablero al salir</span><input class="odoin" id="aodo" type="number" inputmode="numeric" data-odo max="999999" placeholder="${ult}" value="${tv('aodo')}"></label>
     <button class="big-btn" data-ch="iniciarAdicional">Iniciar viaje adicional</button><p class="small muted">Se guarda la hora y la ubicación.</p>`;
   } else if (p === 'aFin' && E.adicional) {
     const ad = E.adicional;
     h = `${back}<h3>Finalizar viaje adicional</h3><div class="vcard"><strong>${esc(ad.cliente)}</strong><div class="small">${esc(ad.origen)} → ${esc(ad.destino)}</div><div class="small muted">N° ${ad.numero} · salió ${fHora(ad.inicio)} · odómetro ${nf(ad.odo_ini)}</div></div>
-    <label class="field"><span>Kilometraje del tablero al llegar</span><input class="odoin" id="aodo" type="number" inputmode="numeric" value="${tv('aodo')}"></label><div id="akm" class="small muted"></div>
+    <label class="field"><span>Kilometraje del tablero al llegar</span><input class="odoin" id="aodo" type="number" inputmode="numeric" data-odo max="999999" value="${tv('aodo')}"></label><div id="akm" class="small muted"></div>
     <label class="field"><span>Observaciones (opcional)</span><textarea id="aobs" rows="2" maxlength="1000">${tv('aobs')}</textarea></label>
     ${campoFoto('Foto del comprobante o remito firmado (opcional)', 0, 'fad')}
     <button class="big-btn" data-ch="finalizarAdicional">Finalizar viaje adicional</button>`;
@@ -462,9 +472,9 @@ function renderChofer() {
     <button class="big-btn" data-ch="terminarCambio"${bloqueo ? ' disabled' : ''}>Volver a mi vehículo</button>`;
   } else if (p === 'resp') {
     const l = E.respuestas || [];
-    h = `${back}<h3>Respuestas de administración</h3><p class="small muted" style="margin-top:-4px">Lo que respondió administración a tus novedades de los últimos 30 días.</p>
-    ${l.map(n => { const [t, c] = RESOL[n.resolucion || ''] || RESOL['']; return `<div class="vcard resp-card t-${c}${n.respuesta_vista ? ' leida' : ''}"><div class="small muted">${fFecha(n.revisada)} ${fHora(n.revisada)}${n.respuesta_vista ? '' : ' · <strong>nueva</strong>'}</div><strong class="resp-tit">${esc(t)}</strong><div class="small">${esc(novTipo(n.tipo))} del ${fFecha(n.hora)} a las ${fHora(n.hora)}${n.descripcion ? ': ' + esc(String(n.descripcion).slice(0, 80)) : ''}</div>${n.nota_admin ? `<p class="resp-nota">"${esc(n.nota_admin)}"</p>` : ''}</div>`; }).join('') || '<p class="muted">Todavía no hay respuestas.</p>'}`;
-    setTimeout(() => l.filter(n => !n.respuesta_vista).forEach(n => A.db.respuestaVista(n.id).then(() => { n.respuesta_vista = new Date().toISOString(); }).catch(() => { })), 1500);
+    h = `${back}<h3>Avisos de administración</h3><p class="small muted" style="margin-top:-4px">Respuestas a tus novedades y recorridos o servicios asignados, de los últimos 30 días.</p>
+    ${l.map(n => { const I = avisoInfo(n); return `<div class="vcard resp-card t-${I.c}${n.respuesta_vista ? ' leida' : ''}"><div class="small muted">${fFecha(n.revisada)} ${fHora(n.revisada)}${n.respuesta_vista ? '' : ' · <strong>nuevo</strong>'}</div><strong class="resp-tit">${esc(I.tit)}</strong><div class="small">${esc(I.det)}${n.descripcion ? ': ' + esc(String(n.descripcion).slice(0, 80)) : ''}</div>${n.nota_admin ? `<p class="resp-nota">"${esc(n.nota_admin)}"</p>` : ''}</div>`; }).join('') || '<p class="muted">Todavía no hay avisos.</p>'}`;
+    setTimeout(() => l.filter(n => !n.respuesta_vista).forEach(n => avisoVer(n).catch(() => { })), 1500);
   } else if (p === 'radio') {
     h = `${back}<h3>Radio</h3>${GTRadio.html()}`;
   } else if (p === 'rIni' && !(E.relevos || []).length) {
@@ -481,14 +491,14 @@ function renderChofer() {
     <div class="chips">${flota.map(x => chip('rldo', x)).join('')}</div>
     <label class="field"><span>Nombre y apellido</span><input id="rldo" maxlength="80" autocomplete="off" placeholder="Ej.: Ramón Benítez" value="${tv('rldo')}"></label>
     <p class="small muted" style="margin:14px 0 6px">Motivo</p><div class="chips">${REL_MOTIVOS.map(m => `<button class="chip-o" data-rm="${m}" aria-pressed="${A.tmp.rmot === m}">${m}</button>`).join('')}</div>
-    <label class="field"><span>Kilometraje del tablero ahora (opcional)</span><input id="rodo" type="number" inputmode="numeric" min="0" value="${tv('rodo')}"></label>
+    <label class="field"><span>Kilometraje del tablero ahora (opcional)</span><input id="rodo" type="number" inputmode="numeric" data-odo max="999999" min="0" value="${tv('rodo')}"></label>
     <label class="field"><span>Observaciones (opcional)</span><input id="robs" maxlength="300" value="${tv('robs')}" placeholder="Ej.: cubre los servicios de la mañana"></label>
     <button class="big-btn" data-ch="iniciarRelevo">Iniciar relevo</button><p class="small muted">Se guarda la hora de inicio. Al terminar, tocá "Terminar relevo" en el inicio.</p>`;
   } else if (p === 'rFin' && relevoElegido()) {
     const rv = relevoElegido(), rvv = V(rv.vehiculo_id);
     h = `${back}<h3>Terminar relevo</h3>
     <div class="vcard"><div class="small muted">${esc(rv.patente || rvv.patente)} · desde el ${fFecha(rv.inicio)} a las ${fHora(rv.inicio)}</div><strong>${esc(rv.relevante_nombre)}</strong><div class="small">reemplazó a <strong>${esc(rv.relevado_nombre)}</strong>${rv.motivo ? ' · ' + esc(rv.motivo) : ''}</div>${rv.odo_ini != null ? `<div class="small muted">Odómetro al iniciar ${nf(rv.odo_ini)}</div>` : ''}</div>
-    <label class="field"><span>Kilometraje del tablero ahora (opcional)</span><input id="rodof" type="number" inputmode="numeric" min="0" value="${tv('rodof')}"></label>
+    <label class="field"><span>Kilometraje del tablero ahora (opcional)</span><input id="rodof" type="number" inputmode="numeric" data-odo max="999999" min="0" value="${tv('rodof')}"></label>
     <label class="field"><span>Observaciones (opcional)</span><input id="robsf" maxlength="300" value="${A.tmp.robsf != null ? tv('robsf') : esc(rv.observaciones || '')}"></label>
     <button class="big-btn" data-ch="terminarRelevo">Terminar relevo</button><p class="small muted">Desde ese momento, lo que se registre en ${esc(rv.patente || rvv.patente)} vuelve a quedar a nombre de ${esc(rvv.chofer_nombre || 'el titular')}.</p>`;
   } else if (p === 'uIni' && !tu && !E.uso) {
@@ -496,14 +506,14 @@ function renderChofer() {
     h = `${back}<h3>Uso fuera de turno</h3><p class="small muted" style="margin-top:-4px">Registrá cuando usás el vehículo sin turno abierto. Así esos km quedan justificados.</p>
     <p class="small muted" style="margin:10px 0 0">¿Para qué lo usás?</p>${USO_MOTIVOS.map(([k, l]) => `<button class="opt" data-um="${k}" aria-pressed="${A.tmp.um === k}"><span>${l}</span></button>`).join('')}
     <label class="field"><span>Detalle ${A.tmp.um === 'otro' ? '(obligatorio)' : '(opcional)'}</span><input id="udet" maxlength="300" value="${tv('udet')}" placeholder="Ej.: cambio de aceite en Lubricentro Centro"></label>
-    <label class="field"><span>Kilometraje del tablero ahora</span><input class="odoin" id="uodo" type="number" inputmode="numeric" placeholder="${u ? u.odo : ''}" value="${tv('uodo')}"></label>
+    <label class="field"><span>Kilometraje del tablero ahora</span><input class="odoin" id="uodo" type="number" inputmode="numeric" data-odo max="999999" placeholder="${u ? u.odo : ''}" value="${tv('uodo')}"></label>
     ${u ? `<p class="small muted" style="margin-top:-6px">${u.txt[0].toUpperCase() + u.txt.slice(1)}: ${nf(u.odo)} km (${fFecha(u.hora)} ${fHora(u.hora)})</p>` : ''}
     ${campoFoto('Foto del tablero (recomendada)', 0, 'fuso')}
     <button class="big-btn" data-ch="iniciarUso" ${A.tmp.um ? '' : 'disabled'}>Empezar</button><p class="small muted">Se guarda la hora y la app comparte la ubicación hasta que lo termines.</p>`;
   } else if (p === 'uFin' && E.uso) {
     const us = E.uso;
     h = `${back}<h3>Terminar uso fuera de turno</h3><div class="vcard small">${esc(usoMotivo(us.motivo))} · desde las ${fHora(us.inicio)} · odómetro ${ODO(us.odo_ini)}</div>
-    <label class="field"><span>Kilometraje del tablero ahora</span><input class="odoin" id="uodo" type="number" inputmode="numeric" value="${tv('uodo')}"></label><div id="ukm" class="small muted"></div>
+    <label class="field"><span>Kilometraje del tablero ahora</span><input class="odoin" id="uodo" type="number" inputmode="numeric" data-odo max="999999" value="${tv('uodo')}"></label><div id="ukm" class="small muted"></div>
     ${campoFoto('Foto del tablero (recomendada)', 0, 'fuso')}<button class="big-btn" data-ch="terminarUso">Terminar</button>`;
   } else if (p === 'nov') {
     const em = A.tmp.emer === true, tel = telEmergencia(), fts = ['fn1', 'fn2', 'fn3'], nf_ = fts.findIndex(k => !A.tmp[k]);
@@ -512,7 +522,7 @@ function renderChofer() {
     <div class="ckrow" style="margin-top:10px"><span><strong>¿Es una emergencia?</strong><br><span class="small muted">Necesitás ayuda o el vehículo no puede seguir.</span></span><div class="ckbtn"><button data-ne="0" aria-pressed="${A.tmp.emer === false}">No</button><button class="no" data-ne="1" aria-pressed="${em}">Sí, es urgente</button></div></div>
     ${em ? `<div class="vcard nov-em"><strong>Si hay heridos o peligro, llamá primero al 911.</strong><a class="big-btn sos" href="tel:911">Llamar al 911</a>${tel ? `<a class="big-btn alt" href="tel:${esc(tel)}">Llamar a administración</a>` : ''}</div>` : ''}
     <label class="field"><span>Contá qué pasó</span><textarea id="ndesc" rows="4" maxlength="2000" placeholder="Ej.: pinché la rueda delantera izquierda en Ruta 12, km 1.580. Cambié por el auxilio.">${tv('ndesc')}</textarea></label>
-    <label class="field"><span>Kilometraje del tablero (opcional)</span><input id="nodo" type="number" inputmode="numeric" min="0" value="${tv('nodo')}"></label>
+    <label class="field"><span>Kilometraje del tablero (opcional)</span><input id="nodo" type="number" inputmode="numeric" data-odo max="999999" min="0" value="${tv('nodo')}"></label>
     <div class="fotos-nov">${fts.filter((k, i) => A.tmp[k] || i === nf_).map((k, i) => campoFoto(i ? 'Otra foto (opcional)' : 'Foto del daño o de lo que pasó (opcional)', 0, k)).join('')}</div>
     <button class="big-btn${em ? ' sos' : ''}" data-ch="guardarNov" ${A.tmp.nt && typeof A.tmp.emer === 'boolean' ? '' : 'disabled'}>${em ? 'Enviar emergencia' : 'Guardar novedad'}</button>
     <p class="small muted">Se guarda la hora y la ubicación del momento.</p>`;
@@ -549,7 +559,7 @@ const accChofer = {
   home: () => { irA('home'); recargarChofer(); },
   perfil: () => irA('perfil'),
   resp: () => irA('resp'),
-  respOk: d => { const n = (A.est.respuestas || []).find(x => String(x.id) === String(d.id)); if (n) n.respuesta_vista = new Date().toISOString(); renderChofer(); A.db.respuestaVista(d.id).catch(e => toast(traducirError(e), 5000)); },
+  respOk: d => { const n = (A.est.respuestas || []).find(x => String(x.id) === String(d.id) && (x.clase || 'novedad') === (d.clase || 'novedad')); if (!n) return; avisoVer(n).catch(e => toast(traducirError(e), 5000)); n.respuesta_vista = new Date().toISOString(); renderChofer(); },
   cvIni: () => irA('cvIni'), cvFin: () => irA('cvFin'),
   iniciarCambio: () => ocupado(async () => {
     guardarCampos(); const vid = A.tmp.cvveh;
@@ -713,7 +723,8 @@ const accChofer = {
     if (A.tmp.libre) {
       const ori = (A.tmp.lori || '').trim(), des = (A.tmp.ldes || '').trim();
       if (!ori || !des) throw new Error('Escribí desde dónde salís y a dónde vas.');
-      o = { recorrido_id: null, descripcion: `${ori.toUpperCase()} → ${des.toUpperCase()}`, tipo: 'km', km: 0, tramo_libre: true };
+      const km = kmTramo(A.tmp.lkm);
+      o = { recorrido_id: null, descripcion: `${ori.toUpperCase()} → ${des.toUpperCase()}`, tipo: 'km', km, tramo_libre: true };
     } else { const r = R(A.tmp.rec); if (!r) throw new Error('Elegí un recorrido.'); o = { recorrido_id: r.id, descripcion: recNombre(r), tipo: r.tipo, km: r.km }; }
     const g = await ubicAhora();
     await A.db.iniciarVale({ turno_id: tu.id, vehiculo_id: A.vid, chofer_id: A.perfil.id, ...o, pasajeros: pas, lat_ini: g && g.lat, lng_ini: g && g.lng });
@@ -761,8 +772,9 @@ document.addEventListener('click', e => {
     if (b.dataset.srv === 'libre') {
       guardarCampos(); const ori = (A.tmp.mori || '').trim(), des = (A.tmp.mdes || '').trim(), tipo = b.dataset.marca;
       if (!ori || !des) { toast('Escribí desde dónde y hasta dónde es el tramo.'); return; }
+      let km; try { km = kmTramo(A.tmp.mkm); } catch (err) { toast(err.message); return; }
       const tramo = `${ori.toUpperCase()} → ${des.toUpperCase()}`;
-      ocupado(async () => { const g = await ubicAhora(); await A.db.marcar({ servicio_id: null, tramo, vehiculo_id: A.vid, chofer_id: A.perfil.id, tipo, km: 0, lat: g && g.lat, lng: g && g.lng }); okChofer(tipo + ' registrado', tramo + ' · ' + fHora(new Date())); });
+      ocupado(async () => { const g = await ubicAhora(); await A.db.marcar({ servicio_id: null, tramo, vehiculo_id: A.vid, chofer_id: A.perfil.id, tipo, km, lat: g && g.lat, lng: g && g.lng }); okChofer(tipo + ' registrado', tramo + ' · ' + fHora(new Date())); });
       return;
     }
     const s = A.cat.servicios.find(x => x.id === b.dataset.srv) || misServicios()[0]; if (!s) return;
@@ -774,6 +786,9 @@ document.addEventListener('click', e => {
   const f = accChofer[b.dataset.ch]; if (f) f({ ...b.dataset });
 });
 document.addEventListener('input', e => {
+  // Odómetro: hasta 6 números (999.999 km). Km de un tramo: hasta 4 números.
+  const lim = e.target.hasAttribute && (e.target.hasAttribute('data-odo') ? 6 : e.target.hasAttribute('data-kmtramo') ? 4 : 0);
+  if (lim) { const d = String(e.target.value).replace(/\D/g, '').slice(0, lim); if (e.target.value !== d) e.target.value = d; }
   if (e.target.id === 'odo' && A.pant === 'tFin') prevKm();
   if (e.target.id === 'rbus' && A.pant === 'nuevo') { guardarCampos(); renderChofer(); const i = $('#rbus'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
   if ((e.target.id === 'clt' || e.target.id === 'cpl') && A.pant === 'comb') { A.tmp[e.target.id] = e.target.value; const el = $('#ctot'), t = totalComb(); if (el) { el.textContent = t; el.hidden = !t; } }
