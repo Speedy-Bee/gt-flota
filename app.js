@@ -158,7 +158,7 @@ function leerFoto(file) {
     fr.onerror = () => rej(new Error('No se pudo leer la imagen.')); fr.readAsDataURL(file);
   });
 }
-async function subirTmpFoto(tipo, key) { const f = A.tmp[key || 'foto']; if (!f) return null; return A.db.subirFoto(A.perfil.vehiculo_id, f.blob, tipo); }
+async function subirTmpFoto(tipo, key, vid) { const f = A.tmp[key || 'foto']; if (!f) return null; return A.db.subirFoto(vid || A.perfil.vehiculo_id, f.blob, tipo); }
 async function verFoto(path, titulo) {
   if (!path) { toast('No hay foto.'); return; }
   cargando(true, 'Abriendo foto…');
@@ -174,15 +174,17 @@ async function ubicAhora() {
     navigator.geolocation.getCurrentPosition(p => res({ lat: p.coords.latitude, lng: p.coords.longitude }), () => res(null), { timeout: 6000, maximumAge: 60000, enableHighAccuracy: true });
   });
 }
-async function tokenDispositivo() {
-  let t = localStorage.getItem('gtflota-token');
-  if (!t) { t = await A.db.registrarDispositivo(); localStorage.setItem('gtflota-token', t); }
+// El token del GPS es del vehículo con el que se trabaja; al empezar un turno o un uso se vuelve a registrar
+// (así, si otro chofer usó este vehículo con otro celular, la ubicación vuelve a salir de este)
+async function tokenDispositivo(nuevo) {
+  let t = null; try { const g = JSON.parse(localStorage.getItem('gtflota-token2') || 'null'); if (g && g.vid === A.vid) t = g.token; } catch (e) { }
+  if (!t || nuevo) { t = await A.db.registrarDispositivo(); localStorage.setItem('gtflota-token2', JSON.stringify({ vid: A.vid, token: t })); }
   return t;
 }
-async function iniciarUbicacion() {
+async function iniciarUbicacion(nuevo) {
   if (A.db.demo) { A.gpsOn = true; return; }
   try {
-    const token = await tokenDispositivo(), cfg = leerConfig();
+    const token = await tokenDispositivo(nuevo), cfg = leerConfig();
     if (window.GT && GT.iniciarUbicacion) { GT.iniciarUbicacion(JSON.stringify({ url: cfg.url, key: cfg.key, token, patente: V(A.perfil.vehiculo_id).patente })); A.gpsOn = true; return; }
     if (!navigator.geolocation || A.watch != null) return;
     let ultimo = 0;
@@ -205,7 +207,7 @@ async function iniciarChofer() {
   A.vid = A.perfil.vehiculo_id; A.pant = 'home'; A.tmp = {};
   GTRadio.onAbrir = () => irA('radio'); GTRadio.iniciar();
   const v = V(A.vid);
-  $('#app').innerHTML = `<div class="ch"><div class="ptop"><div class="pb">${GT_MINI}<span>${esc(v.patente)}</span></div><div class="ptop-acts"><button id="btnRefrescar" aria-label="Actualizar" title="Actualizar recorridos, servicios y charlas">⟳ Actualizar</button><button id="btnSalir">Salir</button></div></div><div class="pbody" id="pbody"></div></div>`;
+  $('#app').innerHTML = `<div class="ch"><div class="ptop"><div class="pb">${GT_MINI}<span>${esc(v.patente)}</span>${A.perfil.cambio ? '<em class="pb-cambio">cambio</em>' : ''}</div><div class="ptop-acts"><button id="btnRefrescar" aria-label="Actualizar" title="Actualizar recorridos, servicios y charlas">⟳ Actualizar</button><button id="btnSalir">Salir</button></div></div><div class="pbody" id="pbody"></div></div>`;
   $('#btnRefrescar').onclick = () => refrescarChofer(true);
   $('#btnSalir').onclick = () => { if (A.est && (A.est.turno || A.est.uso)) { modal(`<h3>¿Salir con el ${A.est.turno ? 'turno abierto' : 'uso fuera de turno en curso'}?</h3><p>${A.est.turno ? 'El turno' : 'El uso fuera de turno'} sigue abierto y se deja de enviar la ubicación. Podés volver a entrar después para cerrarlo.</p><div class="rowacts"><button class="btn" data-cerrar>Cancelar</button><button class="btn p" id="okSalir">Salir</button></div>`); $('#okSalir').onclick = () => { cerrarModal(); salir(); }; } else salir(); };
   await recargarChofer();
@@ -256,6 +258,15 @@ function estadoVence(f) {
 }
 const estadoCarnet = v => estadoVence(v && v.carnet_vence);
 // Relevos: motivos y lista de choferes de la flota (para elegir rápido)
+// Cambio de vehículo: el vehículo propio del chofer (el de su patente y PIN) y los motivos
+const VP = () => V((A.perfil && A.perfil.vehiculo_propio) || A.vid);
+const CV_MOTIVOS = ['El titular está de franco', 'Mi vehículo está en el taller', 'Mi vehículo no sirve para este servicio', 'Pedido de administración', 'Otro'];
+// Después de cambiar de vehículo (o de volver al propio), la app vuelve a cargarse con el vehículo nuevo
+async function reentrarChofer(msg) {
+  detenerUbicacion();
+  A.perfil = await A.db.perfil(); A.cat = await A.db.catalogos('chofer'); A.catHora = Date.now();
+  await iniciarChofer(); toast(msg, 6000);
+}
 const REL_MOTIVOS = ['Enfermedad', 'Franco', 'Vacaciones', 'Trámite personal', 'Licencia', 'Otro'];
 function choferesFlota(prim) { prim = prim || A.vid; return A.cat.vehiculos.filter(x => x.activo !== false && (x.chofer_nombre || '').trim()).map(x => ({ nombre: x.chofer_nombre.trim(), vid: x.id })).sort((a, b) => (b.vid === prim) - (a.vid === prim) || (b.vid === A.vid) - (a.vid === A.vid) || a.nombre.localeCompare(b.nombre)); }
 const relevoElegido = () => { const l = (A.est && A.est.relevos) || []; return l.find(r => String(r.id) === String(A.tmp.rid)) || l[0] || null; };
@@ -283,12 +294,15 @@ function renderChofer() {
       ...(E.hoy.relevos || []).map(x => [x.inicio, `${fHora(x.inicio)} Relevo: ${esc(x.relevante_nombre)} por ${esc(x.relevado_nombre)}`, x.fin ? `<span class="tag ok">Hasta las ${fHora(x.fin)}</span>` : '<span class="tag p">En curso</span>']),
       ...(E.hoy.usos || []).map(x => [x.inicio, `${fHora(x.inicio)} Fuera de turno: ${esc(usoMotivo(x.motivo))}`, x.fin ? `<span class="tag ok">${nf(x.odo_fin - x.odo_ini)} km</span>` : '<span class="tag p">En curso</span>']),
       ...(E.hoy.novedades || []).map(x => [x.hora, `${fHora(x.hora)} ${esc(novTipo(x.tipo))}`, x.revisada ? '<span class="tag ok">Vista por administración</span>' : x.emergencia ? '<span class="tag w">Emergencia enviada</span>' : '<span class="tag b">Enviada</span>'])].sort((a, b) => a[0].localeCompare(b[0]));
-    const rv = E.relevo, nom = (rv ? rv.relevante_nombre : v.chofer_nombre) || A.perfil.nombre || '', faltan = DOCS.filter(D => !docCargado(v, D)).map(D => D.corto);
-    const sub = !v.chofer_foto ? 'Agregá tu foto y tus documentos' : faltan.length ? 'Falta cargar: ' + faltan.join(', ') : 'Mis datos y documentos';
-    h = `<button class="yo" data-ch="perfil">${avatarChofer(v, nom)}<i class="yo-cam">${ICO_CAM}</i><span class="yo-t"><span class="yo-hola">Hola, <strong>${esc(nom.split(' ')[0] || 'chofer')}</strong></span><span class="small yo-sub">${sub} ›</span></span></button>
+    const vp = VP(), rv = E.relevo, nom = (rv ? rv.relevante_nombre : vp.chofer_nombre) || A.perfil.nombre || '', faltan = DOCS.filter(D => !docCargado(vp, D)).map(D => D.corto);
+    const sub = !vp.chofer_foto ? 'Agregá tu foto y tus documentos' : faltan.length ? 'Falta cargar: ' + faltan.join(', ') : 'Mis datos y documentos';
+    h = `<button class="yo" data-ch="perfil">${avatarChofer(vp, nom)}<i class="yo-cam">${ICO_CAM}</i><span class="yo-t"><span class="yo-hola">Hola, <strong>${esc(nom.split(' ')[0] || 'chofer')}</strong></span><span class="small yo-sub">${sub} ›</span></span></button>
     <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(v.patente, true)}<div><strong>${esc(v.modelo)}</strong><div class="small muted">${v.tipo} · ${v.combustible}</div></div></div>`;
     (E.relevos || []).forEach(r => { const mio = r.vehiculo_id === A.vid, pat = r.patente || V(r.vehiculo_id).patente; h += `<div class="vcard on live relevo"><div class="small muted">Relevo en curso desde las ${fHora(r.inicio)}${diaKey(r.inicio) !== diaKey(new Date()) ? ' del ' + fFecha(r.inicio) : ''}</div><div style="display:flex;gap:10px;align-items:center;margin:4px 0">${PLATE(pat)}<span class="small">${esc(r.vehiculo_modelo || V(r.vehiculo_id).modelo || '')}</span></div><strong style="font-size:18px">${esc(r.relevante_nombre)}</strong><div class="small">reemplaza a <strong>${esc(r.relevado_nombre)}</strong>${r.motivo ? ' · ' + esc(r.motivo) : ''}</div><div class="small muted">${mio ? 'Todo lo que se registre ahora en este vehículo' : 'Lo que se registre en ' + esc(pat)} queda a nombre de ${esc(r.relevante_nombre.split(' ')[0])}.</div><button class="big-btn" data-ch="rFin" data-id="${r.id}">Terminar relevo</button></div>`; });
-    DOCS.forEach(D => { const e = estadoVence(v[D.vence]); if (e && (e.vencido || e.pronto)) h += `<button class="vcard carnet-aviso${e.vencido ? ' mal' : ''}" data-ch="perfil"><strong>${D.art} ${e.vencido ? `está vencid${D.fem ? 'a' : 'o'}` : 'vence ' + enDias(e.d)}</strong><span class="small">${e.vencido ? 'Venció' : 'Vence'} el ${fFecha(v[D.vence] + 'T12:00')}. Cuando l${D.fem ? 'a' : 'o'} renueves, cargá la foto nueva acá.</span></button>`; });
+    const mc = A.perfil.cambio, ajeno = (E.cambios || []).find(c => c.vehiculo_id === vp.id && c.usuario_id !== A.perfil.id);
+    if (mc) h += `<div class="vcard on cambio-card"><div class="small muted">Cambio de vehículo desde el ${fFecha(mc.inicio)} a las ${fHora(mc.inicio)}${mc.hasta_previsto ? ' · hasta ' + (diaKey(mc.hasta_previsto) === diaKey(new Date()) ? 'hoy' : fFecha(mc.hasta_previsto)) + ' ' + fHora(mc.hasta_previsto) + ' (previsto)' : ''}</div><strong>Estás usando ${esc(v.patente)}${mc.titular_nombre ? ', el vehículo de ' + esc(mc.titular_nombre) : ''}</strong><div class="small">Lo que cargues queda en este vehículo y a tu nombre.${mc.motivo ? ' Motivo: ' + esc(mc.motivo) + '.' : ''}</div><div class="small muted">Tu vehículo: ${esc(vp.patente)} · ${esc(vp.modelo)}</div><button class="big-btn alt" data-ch="cvFin">Volver a mi vehículo (${esc(vp.patente)})</button></div>`;
+    if (ajeno) h += `<div class="vcard cambio-card ajeno"><strong>${esc(ajeno.chofer_nombre || 'Otro chofer')} está usando tu vehículo</strong><div class="small">Desde el ${fFecha(ajeno.inicio)} a las ${fHora(ajeno.inicio)}${ajeno.hasta_previsto ? ', hasta el ' + fFecha(ajeno.hasta_previsto) + ' (previsto)' : ''}${ajeno.motivo ? ' · ' + esc(ajeno.motivo) : ''}. Lo que cargue queda a su nombre.</div></div>`;
+    DOCS.forEach(D => { const dv = D.k === 'carnet' ? vp : v, e = estadoVence(dv[D.vence]); if (e && (e.vencido || e.pronto)) h += `<button class="vcard carnet-aviso${e.vencido ? ' mal' : ''}" data-ch="perfil"><strong>${D.art}${dv !== vp && D.k !== 'carnet' ? ' (' + esc(dv.patente) + ')' : ''} ${e.vencido ? `está vencid${D.fem ? 'a' : 'o'}` : 'vence ' + enDias(e.d)}</strong><span class="small">${e.vencido ? 'Venció' : 'Vence'} el ${fFecha(dv[D.vence] + 'T12:00')}. Cuando l${D.fem ? 'a' : 'o'} renueves, cargá la foto nueva acá.</span></button>`; });
     const chs = (A.mc && A.mc.charlas) || [], abierta = chs.find(c => estadoCharla(c).e === 'abierta'), prox = chs.find(c => estadoCharla(c).e === 'proxima');
     if (abierta) h += tarjetaCharla(abierta, true);
     else if (prox && new Date(prox.fecha) - Date.now() < 15 * 864e5) h += `<div class="vcard charla-aviso small"><strong>Próxima ${esc((CH_TIPOS[prox.tipo] || 'charla').toLowerCase())}:</strong> ${esc(prox.tema)}<br>${cuandoCharla(prox)}${prox.lugar ? ' · ' + esc(prox.lugar) : ''}</div>`;
@@ -297,7 +311,7 @@ function renderChofer() {
       h += us ? `<div class="vcard on live fuera"><div class="small muted">Uso fuera de turno desde las ${fHora(us.inicio)}${diaKey(us.inicio) !== diaKey(new Date()) ? ' del ' + fFecha(us.inicio) : ''}</div><strong style="font-size:19px">${esc(usoMotivo(us.motivo))}</strong>${us.detalle ? `<div class="small">${esc(us.detalle)}</div>` : ''}<div>Odómetro al empezar ${ODO(us.odo_ini)}</div><div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div><button class="big-btn" data-ch="uFin">Terminar uso fuera de turno</button></div>
         <button class="big-btn alt" disabled>Iniciar turno</button><p class="small muted">Para iniciar el turno, primero terminá el uso fuera de turno.</p>`
         : `<div class="vcard small muted">No tenés un turno abierto.</div><button class="big-btn" data-ch="check">Iniciar turno</button><button class="big-btn alt fuera" data-ch="uIni">Uso fuera de turno</button><p class="small muted" style="margin-top:-4px">Si movés el vehículo sin turno (taller, lavado, traslado), registralo acá.</p>`;
-      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn radio-home" data-ch="radio"><span class="rh-ico">📻</span> Radio GT Flota</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${(E.relevos || []).length ? '' : '<button class="big-btn alt relevo-btn" data-ch="rIni">Iniciar relevo</button>'}${botonCharlas()}`;
+      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn radio-home" data-ch="radio"><span class="rh-ico">📻</span> Radio GT Flota</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${(E.relevos || []).length ? '' : '<button class="big-btn alt relevo-btn" data-ch="rIni">Iniciar relevo</button>'}${A.perfil.cambio ? '' : '<button class="big-btn alt cambio-btn" data-ch="cvIni">Usar otro vehículo</button>'}${botonCharlas()}`;
     } else {
       const nv = E.hoy.vales.filter(x => x.turno_id === tu.id).length;
       h += `<div class="vcard on"><div class="small muted">Turno abierto ${diaKey(tu.inicio) !== diaKey(new Date()) ? 'el ' + fFecha(tu.inicio) + ' ' : ''}desde las ${fHora(tu.inicio)}</div><div>Odómetro al iniciar ${ODO(tu.odo_ini)}</div>${auto ? `<div class="small">${nv} viaje${nv === 1 ? '' : 's'} cargado${nv === 1 ? '' : 's'} hoy</div>` : ''}<div class="gps"><i class="${A.gpsOn || A.db.demo ? 'on' : ''}"></i>${A.gpsOn || A.db.demo ? 'Compartiendo ubicación' : 'Ubicación sin activar'}</div></div>`;
@@ -307,7 +321,7 @@ function renderChofer() {
       if (!ad && auto) h += cu ? `<div class="vcard on live"><div class="small muted">Viaje en curso desde las ${fHora(cu.inicio)}</div><strong style="font-size:19px">${esc(cu.descripcion)}</strong><div class="small">${cu.pasajeros.length} pasajero${cu.pasajeros.length === 1 ? '' : 's'} · ${nf(cu.km)} km</div><button class="big-btn" data-ch="fin">Finalizar viaje</button></div>` : `<button class="big-btn" data-ch="nuevo">Iniciar viaje</button>`;
       else if (!ad) h += `<button class="big-btn" data-ch="marca">Marcar servicio</button>`;
       if (!ad) h += `<button class="big-btn alt adic" data-ch="aIni" ${cu ? 'disabled' : ''}>Viaje adicional</button><p class="small muted" style="margin-top:-4px">${cu ? 'Para empezar un viaje adicional, primero finalizá el viaje en curso.' : 'Viaje para otro cliente (no Arauco): empresa, escuela, hotel o particular.'}</p>`;
-      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu || ad ? 'disabled' : ''}>Cerrar turno</button>${cu || ad ? `<p class="small muted">Para cerrar el turno, primero finalizá el ${ad ? 'viaje adicional' : 'viaje'} en curso.</p>` : ''}<button class="big-btn radio-home" data-ch="radio"><span class="rh-ico">📻</span> Radio GT Flota</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${(E.relevos || []).length ? '' : '<button class="big-btn alt relevo-btn" data-ch="rIni">Iniciar relevo</button>'}${botonCharlas()}`;
+      h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu || ad ? 'disabled' : ''}>Cerrar turno</button>${cu || ad ? `<p class="small muted">Para cerrar el turno, primero finalizá el ${ad ? 'viaje adicional' : 'viaje'} en curso.</p>` : ''}<button class="big-btn radio-home" data-ch="radio"><span class="rh-ico">📻</span> Radio GT Flota</button><button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${(E.relevos || []).length ? '' : '<button class="big-btn alt relevo-btn" data-ch="rIni">Iniciar relevo</button>'}${A.perfil.cambio ? '' : '<button class="big-btn alt cambio-btn" data-ch="cvIni">Usar otro vehículo</button>'}${botonCharlas()}`;
     }
     h += `<h3 style="margin-top:18px">Hoy</h3>${it.map(i => `<div class="opt"><span>${i[1]}</span>${i[2]}</div>`).join('') || '<p class="muted small">Todavía no registraste nada hoy.</p>'}
       <p class="small muted" style="margin-top:24px">${esc(v.chofer_nombre)} · GT Flota ${VERSION}${A.db.demo ? ' · modo demo' : ''}${window.GTAct ? GTAct.enlace() : ''}</p>`;
@@ -406,6 +420,27 @@ function renderChofer() {
     <label class="field"><span>Observaciones (opcional)</span><textarea id="aobs" rows="2" maxlength="1000">${tv('aobs')}</textarea></label>
     ${campoFoto('Foto del comprobante o remito firmado (opcional)', 0, 'fad')}
     <button class="big-btn" data-ch="finalizarAdicional">Finalizar viaje adicional</button>`;
+  } else if (p === 'cvIni' && !A.perfil.cambio) {
+    const vp = VP(), bloqueo = tu ? 'Primero cerrá tu turno.' : E.uso ? 'Primero terminá el uso fuera de turno.' : '';
+    const enUso = id => (A.mc && A.mc.enUso && A.mc.enUso[id]) || null, sel = A.tmp.cvveh || '';
+    const vehs = A.cat.vehiculos.filter(x => x.activo !== false && x.id !== vp.id).sort((a, b) => a.patente.localeCompare(b.patente));
+    const elegido = sel ? V(sel) : null;
+    h = `${back}<h3>Usar otro vehículo</h3><p class="small muted" style="margin-top:-4px">Para cuando usás por un tiempo un vehículo que no es el tuyo (por ejemplo, el titular está de franco o tu vehículo está en el taller). No reemplazás a nadie: si además cubrís el trabajo de otro chofer, usá "Iniciar relevo".</p>
+    ${bloqueo ? `<p class="aviso-rel">${bloqueo} Después vas a poder cambiar de vehículo.</p>` : ''}
+    <label class="field"><span>Vehículo que vas a usar</span><select id="cvveh"><option value="">Elegí el vehículo…</option>${vehs.map(x => `<option value="${x.id}"${x.id === sel ? ' selected' : ''}>${esc(x.patente)} · ${esc(x.modelo)}${x.chofer_nombre ? ' (' + esc(x.chofer_nombre) + ')' : ''}</option>`).join('')}</select></label>
+    ${elegido ? `<div class="vcard" style="display:flex;gap:14px;align-items:center;margin-top:-4px">${PLATE(elegido.patente)}<div><strong>${esc(elegido.modelo)}</strong><div class="small muted">${elegido.tipo} · ${elegido.combustible}${elegido.chofer_nombre ? ' · titular: ' + esc(elegido.chofer_nombre) : ''}</div></div></div>` : ''}
+    <p class="small muted" style="margin:14px 0 6px">Motivo</p><div class="chips">${CV_MOTIVOS.map(m => `<button class="chip-o" data-cvm="${m}" aria-pressed="${A.tmp.cvmot === m}">${m}</button>`).join('')}</div>
+    <p class="small muted" style="margin:14px 0 6px">¿Hasta cuándo, más o menos?</p><div class="chips">${[['hoy', 'Hasta hoy'], ['manana', 'Hasta mañana'], ['', 'No sé']].map(([k, t]) => `<button class="chip-o" data-cvh="${k}" aria-pressed="${(A.tmp.cvhasta || '') === k}">${t}</button>`).join('')}</div>
+    <label class="field"><span>Observaciones (opcional)</span><input id="cvobs" maxlength="300" value="${tv('cvobs')}" placeholder="Ej.: autorizado por Beatriz"></label>
+    <button class="big-btn" data-ch="iniciarCambio"${bloqueo ? ' disabled' : ''}>Cambiar de vehículo</button>
+    <p class="small muted">Desde ese momento la app trabaja con el vehículo elegido: el turno, los kilómetros, el combustible y los viajes quedan en ese vehículo, a tu nombre. Al terminar, tocá "Volver a mi vehículo" en el inicio.</p>`;
+  } else if (p === 'cvFin' && A.perfil.cambio) {
+    const mc = A.perfil.cambio, vp = VP(), bloqueo = tu ? 'Primero cerrá el turno de este vehículo.' : E.uso ? 'Primero terminá el uso fuera de turno.' : '';
+    h = `${back}<h3>Volver a mi vehículo</h3>
+    <div class="vcard"><div class="small muted">Desde el ${fFecha(mc.inicio)} a las ${fHora(mc.inicio)}</div><strong>Usaste ${esc(v.patente)}${mc.titular_nombre ? ' (de ' + esc(mc.titular_nombre) + ')' : ''}</strong>${mc.motivo ? `<div class="small">${esc(mc.motivo)}</div>` : ''}</div>
+    ${bloqueo ? `<p class="aviso-rel">${bloqueo}</p>` : ''}
+    <div class="vcard" style="display:flex;gap:14px;align-items:center">${PLATE(vp.patente)}<div><div class="small muted">Tu vehículo</div><strong>${esc(vp.modelo)}</strong></div></div>
+    <button class="big-btn" data-ch="terminarCambio"${bloqueo ? ' disabled' : ''}>Volver a mi vehículo</button>`;
   } else if (p === 'radio') {
     h = `${back}<h3>Radio</h3>${GTRadio.html()}`;
   } else if (p === 'rIni' && !(E.relevos || []).length) {
@@ -458,6 +493,7 @@ function renderChofer() {
     <button class="big-btn${em ? ' sos' : ''}" data-ch="guardarNov" ${A.tmp.nt && typeof A.tmp.emer === 'boolean' ? '' : 'disabled'}>${em ? 'Enviar emergencia' : 'Guardar novedad'}</button>
     <p class="small muted">Se guarda la hora y la ubicación del momento.</p>`;
   } else if (p === 'perfil') {
+    const v = VP();
     const val = (id, actual) => A.tmp[id] != null ? tv(id) : esc(actual || '');
     h = `${back}<div class="perfil-top">${avatarChofer(v)}<div><h3 style="margin:0">Mis datos y documentos</h3><div class="small muted">${esc(v.chofer_nombre)} · ${esc(v.patente)}</div></div></div>
     <p class="small muted">Tu foto, tu carnet, la VTV y el seguro quedan guardados para administración. Podés cargar todo junto o de a uno.</p>
@@ -488,17 +524,31 @@ function okChofer(msg, det) { A.tmp = { msg, det: det || 'Hora ' + fHora(new Dat
 const accChofer = {
   home: () => { irA('home'); recargarChofer(); },
   perfil: () => irA('perfil'),
+  cvIni: () => irA('cvIni'), cvFin: () => irA('cvFin'),
+  iniciarCambio: () => ocupado(async () => {
+    guardarCampos(); const vid = A.tmp.cvveh;
+    if (!vid) { $('#cvveh') && $('#cvveh').focus(); throw new Error('Elegí el vehículo que vas a usar.'); }
+    if (!A.tmp.cvmot) throw new Error('Elegí el motivo.');
+    let hasta = null; if (A.tmp.cvhasta) { const d = new Date(); if (A.tmp.cvhasta === 'manana') d.setDate(d.getDate() + 1); d.setHours(23, 59, 0, 0); hasta = d.toISOString(); }
+    const c = await A.db.iniciarCambio({ vehiculo_id: vid, usuario_id: A.perfil.id, vehiculo_propio_id: VP().id, motivo: A.tmp.cvmot, hasta_previsto: hasta, observaciones: (A.tmp.cvobs || '').trim() });
+    await reentrarChofer(`Ahora estás usando ${c.patente}${c.titular_nombre ? ', el vehículo de ' + c.titular_nombre : ''}.`);
+  }, 'Cambiando de vehículo…'),
+  terminarCambio: () => ocupado(async () => {
+    const mc = A.perfil.cambio; if (!mc) throw new Error('No estás usando otro vehículo.');
+    await A.db.terminarCambio(mc.id, {});
+    await reentrarChofer(`Volviste a tu vehículo ${VP().patente}.`);
+  }, 'Volviendo a tu vehículo…'),
   radio: () => irA('radio'),
   guardarPerfil: () => {
-    guardarCampos(); const v = V(A.vid), cia = (A.tmp.pcia || '').trim(), cambiaCia = cia && cia !== (v.seguro_compania || '');
+    guardarCampos(); const v = VP(), cia = (A.tmp.pcia || '').trim(), cambiaCia = cia && cia !== (v.seguro_compania || '');
     const cambios = DOCS.map(D => { const f = A.tmp[D.iv] || null; return { D, fotos: D.fotos.filter(([, , key]) => A.tmp[key]), vence: f, cambiaVence: !!f && f !== (v[D.vence] || null) }; });
     if (!A.tmp.pfoto && !cambiaCia && !cambios.some(c => c.fotos.length || c.cambiaVence)) { toast('No cambiaste nada.'); return; }
     const sinFecha = cambios.find(c => c.fotos.length && !c.vence);
     if (sinFecha) { toast(`Poné la fecha de vencimiento: ${sinFecha.D.corto}.`); const el = $('#' + sinFecha.D.iv); if (el) el.focus(); return; }
     ocupado(async () => {
-      const o = { vehiculo_id: A.vid, foto: await subirTmpFoto('chofer', 'pfoto'), seguro_compania: cambiaCia ? cia : null }, hechos = o.foto ? ['foto'] : [];
+      const o = { vehiculo_id: v.id, foto: await subirTmpFoto('chofer', 'pfoto', v.id), seguro_compania: cambiaCia ? cia : null }, hechos = o.foto ? ['foto'] : [];
       for (const c of cambios) {
-        for (const [col, , key, campo] of c.fotos) o[campo] = await subirTmpFoto(col.replace('_', '-'), key);
+        for (const [col, , key, campo] of c.fotos) o[campo] = await subirTmpFoto(col.replace('_', '-'), key, v.id);
         o[{ carnet: 'vence', vtv: 'vtv_vence', seguro: 'seguro_vence' }[c.D.k]] = c.cambiaVence ? c.vence : null;
         if (c.fotos.length || c.cambiaVence) hechos.push(c.D.corto.toLowerCase());
       }
@@ -582,7 +632,7 @@ const accChofer = {
     if (u && o - u.odo > 300 && A.tmp.okGapU !== o) { A.tmp.okGapU = o; throw new Error(`Son ${nf(o - u.odo)} km más que el último registro (${nf(u.odo)}). Revisá el número; si está bien, tocá "Empezar" otra vez.`); }
     const g = await ubicAhora(), foto = await subirTmpFoto('fuera-inicio', 'fuso');
     await A.db.iniciarUso({ vehiculo_id: A.vid, chofer_id: A.perfil.id, odo_ini: o, motivo: A.tmp.um, detalle: det, fotos: foto ? [foto] : [], lat_ini: g && g.lat, lng_ini: g && g.lng });
-    await iniciarUbicacion();
+    await iniciarUbicacion(true);
     okChofer('Uso fuera de turno iniciado', usoMotivo(A.tmp.um) + ' · ' + fHora(new Date()) + ' · ' + nf(o) + ' km');
   }, 'Guardando…'),
   terminarUso: () => ocupado(async () => {
@@ -614,7 +664,7 @@ const accChofer = {
     const g = await ubicAhora(), foto = await subirTmpFoto('tablero-inicio'), fotoCheck = await subirTmpFoto('check', 'fotoCheck');
     const check = { turno_laboral: A.tmp.tlab || '', km_service: A.tmp.ksv || '', km_proximo_service: A.tmp.kps || '', observaciones: (A.tmp.obs || '').trim(), items: A.tmp.items, foto: fotoCheck || '' };
     await A.db.abrirTurno({ vehiculo_id: A.vid, chofer_id: A.perfil.id, odo_ini: o, foto_ini: foto, lat_ini: g && g.lat, lng_ini: g && g.lng, check });
-    await iniciarUbicacion();
+    await iniciarUbicacion(true);
     okChofer('Turno iniciado', 'Hora ' + fHora(new Date()) + ' · odómetro ' + nf(o) + ' km');
   }),
   cerrarTurno: () => ocupado(async () => {
@@ -667,6 +717,8 @@ document.addEventListener('click', e => {
   if (ck && $('#pbody')) { e.preventDefault(); (A.tmp.items = A.tmp.items || {})[ck.dataset.ck] = ck.dataset.v === '1'; ck.parentNode.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === ck))); return; }
   const ro = e.target.closest('[data-ro]');
   if (ro && A.pant === 'nuevo') { e.preventDefault(); guardarCampos(); A.tmp.ro = A.tmp.ro === ro.dataset.ro ? null : ro.dataset.ro; renderChofer(); return; }
+  const cvm = e.target.closest('[data-cvm]'), cvh = e.target.closest('[data-cvh]');
+  if ((cvm || cvh) && $('#pbody') && A.pant === 'cvIni') { e.preventDefault(); guardarCampos(); if (cvm) A.tmp.cvmot = cvm.dataset.cvm; else A.tmp.cvhasta = cvh.dataset.cvh; renderChofer(); return; }
   const rp = e.target.closest('[data-rp]');
   if (rp && $('#pbody') && A.pant === 'rIni') { e.preventDefault(); guardarCampos(); A.tmp[rp.dataset.rp] = rp.dataset.n; renderChofer(); return; }
   const rm = e.target.closest('[data-rm]');
@@ -704,6 +756,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', async e => {
   const t = e.target;
+  if (t.id === 'cvveh' && $('#pbody') && A.pant === 'cvIni') { guardarCampos(); renderChofer(); return; }
   if (t.id === 'rveh' && $('#pbody') && A.pant === 'rIni') {
     const antes = V(A.tmp.rveh || A.vid).chofer_nombre || ''; guardarCampos();
     if (!A.tmp.rldo || normNom(A.tmp.rldo) === normNom(antes)) A.tmp.rldo = V(t.value).chofer_nombre || '';

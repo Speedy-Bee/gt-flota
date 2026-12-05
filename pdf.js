@@ -159,9 +159,9 @@ async function pdfGeneral(o) {
     let D;
     if (A.desde && d.getTime() === A.desde.getTime() && h.getTime() === A.hasta.getTime()) D = A.per;
     else D = prep(await A.db.periodo(d.toISOString(), h.toISOString()));
-    if (o.veh) { const f = x => x.vehiculo_id === o.veh; D = prep({ turnos: D.turnos.filter(f), vales: D.vales.filter(f), marcas: D.marcas.filter(f), cargas: D.cargas.filter(f), checks: (D.checks || []).filter(f), novedades: (D.novedades || []).filter(f), usos: (D.usos || []).filter(f), adicionales: (D.adicionales || []).filter(f), relevos: (D.relevos || []).filter(f), revisadas: D.revisadas }); }
+    if (o.veh) { const f = x => x.vehiculo_id === o.veh; D = prep({ turnos: D.turnos.filter(f), vales: D.vales.filter(f), marcas: D.marcas.filter(f), cargas: D.cargas.filter(f), checks: (D.checks || []).filter(f), novedades: (D.novedades || []).filter(f), usos: (D.usos || []).filter(f), adicionales: (D.adicionales || []).filter(f), relevos: (D.relevos || []).filter(f), cambios: (D.cambios || []).filter(x => f(x) || x.vehiculo_propio_id === o.veh), revisadas: D.revisadas }); }
     const enRango = x => { const t = new Date(x); return t >= d && t < h; };
-    D = prep({ ...D, turnos: D.turnos.filter(t => enRango(t.inicio)), vales: D.vales.filter(v => enRango(v.inicio)), checks: (D.checks || []).filter(c => enRango(c.hora)), novedades: (D.novedades || []).filter(n => enRango(n.hora)), usos: (D.usos || []).filter(u => enRango(u.inicio)), adicionales: (D.adicionales || []).filter(x => enRango(x.inicio)), relevos: (D.relevos || []).filter(x => enRango(x.inicio)), charlas: (D.charlas || []).filter(c => enRango(c.fecha)) });
+    D = prep({ ...D, turnos: D.turnos.filter(t => enRango(t.inicio)), vales: D.vales.filter(v => enRango(v.inicio)), checks: (D.checks || []).filter(c => enRango(c.hora)), novedades: (D.novedades || []).filter(n => enRango(n.hora)), usos: (D.usos || []).filter(u => enRango(u.inicio)), adicionales: (D.adicionales || []).filter(x => enRango(x.inicio)), relevos: (D.relevos || []).filter(x => enRango(x.inicio)), cambios: (D.cambios || []).filter(x => enRango(x.inicio)), charlas: (D.charlas || []).filter(c => enRango(c.fecha)) });
     const st = Object.values(stats(D)).filter(x => !o.veh || x.v.id === o.veh), sec = o.sec;
     const per = fFechaL(d) + ' al ' + fFechaL(new Date(h - 864e5)), vtxt = o.veh ? V(o.veh).patente + ' · ' + V(o.veh).chofer_nombre : 'Toda la flota';
     const doc = nuevoDoc(); let y = encabezado(doc, 'Informe general', per + ' · ' + vtxt);
@@ -204,6 +204,11 @@ async function pdfGeneral(o) {
       y = seccion(doc, y, `Charlas de seguridad y capacitaciones (${cs.length})`);
       y = cs.length ? tabla(doc, y, ['N°', 'Fecha', 'Tema', 'A cargo de', 'Asistencia', 'Estado'], cs.map(c => { const n = (A.per.axc[c.id] || []).length, cv = convocadosDe(c).length; return [c.numero, fFecha(c.fecha) + ' ' + fHora(c.fecha), (CH_TIPOS[c.tipo] || '') + ': ' + c.tema, c.disertante || '-', `${n} de ${cv} (${cv ? Math.round(n / cv * 100) : 0} %)`, (CH_EST[c.estado] || [''])[0]]; }), { columnStyles: numCols([0]) })
         : (doc.setFont('helvetica', 'normal'), doc.setFontSize(9), doc.text(pt('No hubo charlas en el período.'), 14, y + 4), y + 12);
+    }
+    if (sec.camb) {
+      const cl = (D.cambios || []).slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
+      y = seccion(doc, y, `Cambios de vehículo (${cl.length})`);
+      y = cl.length ? tabla(doc, y, ['N°', 'Inicio', 'Fin', 'Chofer', 'Su vehículo', 'Vehículo usado', 'Titular', 'Motivo', 'Km'], cl.map(c => [c.numero, fFecha(c.inicio) + ' ' + fHora(c.inicio), c.fin ? fFecha(c.fin) + ' ' + fHora(c.fin) : 'en curso', c.chofer_nombre, c.patente_propia, c.patente, c.titular_nombre || '-', c.motivo || '-', kmCambio(c) ? nf(kmCambio(c)) : '-']), { styles: { ...tablaBase.styles, fontSize: 7.8 }, columnStyles: numCols([0, 8]) }) : (doc.setFont('helvetica', 'normal'), doc.setFontSize(9), doc.text(pt('No hubo cambios de vehículo en el período.'), 14, y + 4), y + 12);
     }
     if (sec.rel) {
       const rl = (D.relevos || []).slice().sort((a, b) => a.inicio.localeCompare(b.inicio));
