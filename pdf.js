@@ -58,7 +58,7 @@ async function pdfVale(v) {
     const doc = nuevoDoc(); let y = encabezado(doc, 'Informe de viaje', 'Vale N° ' + v.id);
     const dur = v.fin ? Math.round((new Date(v.fin) - new Date(v.inicio)) / 60000) : null, kmGps = pos.length > 1 ? kmRuta(pos) : null;
     const filas = [['Fecha', fFechaL(v.inicio)], ['Horario', fHora(v.inicio) + ' a ' + (v.fin ? fHora(v.fin) : 'en curso') + (dur != null ? `  (${Math.floor(dur / 60)} h ${pad(dur % 60)} min)` : '')],
-      ['Vehículo', veh.patente + ' · ' + veh.modelo], ['Chofer', veh.chofer_nombre], ['Recorrido', v.descripcion], ['Tipo', v.tipo === 'km' ? 'Recorrido por km' : CORTO[v.tipo] || v.tipo],
+      ['Vehículo', veh.patente + ' · ' + veh.modelo], ['Chofer', veh.chofer_nombre], ['Recorrido', v.descripcion], ...(v.empresa ? [['Empresa', v.empresa]] : []), ['Tipo', v.tipo === 'km' ? 'Recorrido por km' : CORTO[v.tipo] || v.tipo],
       ['Km del recorrido', nf(v.km, 1) + ' km'], ['Km según GPS del celular', kmGps != null ? nf(kmGps, 1) + ' km' : 'Sin datos de GPS'],
       ['Pasajeros', (v.pasajeros || []).length ? v.pasajeros.join(', ') : 'Sin pasajeros cargados'],
       ['Turno', t ? `Inicio ${fFecha(t.inicio)} ${fHora(t.inicio)} · odómetro ${nf(t.odo_ini)}${t.fin ? ' · cierre ' + fHora(t.fin) + ' · odómetro ' + nf(t.odo_fin) : ''}` : '—'],
@@ -267,7 +267,7 @@ async function pdfGeneral(o) {
     }
     if (sec.dv) {
       y = seccion(doc, y, `Detalle de vales (${D.vales.length})`);
-      y = tabla(doc, y, ['N°', 'Fecha', 'Horario', 'Patente', 'Chofer', 'Recorrido', 'Km', 'Pas.', 'Foto'], D.vales.slice().sort((a, b) => a.inicio.localeCompare(b.inicio)).map(x => [x.id, fFecha(x.inicio), fHora(x.inicio) + '-' + fHora(x.fin), V(x.vehiculo_id).patente, CH(x), x.descripcion, nf(x.km), (x.pasajeros || []).length, x.foto ? 'Sí' : 'No']), { styles: { ...tablaBase.styles, fontSize: 7.5 }, columnStyles: numCols([0, 6, 7]) });
+      y = tabla(doc, y, ['N°', 'Fecha', 'Horario', 'Patente', 'Chofer', 'Empresa', 'Recorrido', 'Km', 'Pas.', 'Foto'], D.vales.slice().sort((a, b) => a.inicio.localeCompare(b.inicio)).map(x => [x.id, fFecha(x.inicio), fHora(x.inicio) + '-' + fHora(x.fin), V(x.vehiculo_id).patente, CH(x), x.empresa || '—', x.descripcion, nf(x.km), (x.pasajeros || []).length, x.foto ? 'Sí' : 'No']), { styles: { ...tablaBase.styles, fontSize: 7.5 }, columnStyles: numCols([0, 7, 8]) });
     }
     if (sec.dt) {
       y = seccion(doc, y, `Detalle de turnos (${D.turnos.length})`);

@@ -16,6 +16,7 @@ function traducirError(e) {
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return 'Sin conexión con el servidor. Revisá internet e intentá de nuevo.';
   if (/turnos_check/.test(m)) return 'El kilometraje de cierre no puede ser menor al de inicio.';
   if (/coerce the result to a single JSON object/i.test(m)) return 'No se pudo guardar: no se encontró el registro o no tenés permiso. Tocá Actualizar y probá de nuevo.';
+  if (/empresas_nombre_unico/i.test(m)) return 'Ya existe una empresa con ese nombre.';
   if (/_odo_6|checks_km_6/i.test(m)) return 'El kilometraje tiene como máximo 6 números (hasta 999.999). Revisá que no sobre ningún número.';
   if (/relevos_uno_abierto/i.test(m)) return 'Ya hay un relevo en curso en ese vehículo.';
   if (/cambios_uno_por_vehiculo/i.test(m)) return 'Ese vehículo ya lo está usando otro chofer.';
@@ -63,17 +64,17 @@ class SupaDB {
     const f = t => this.sb.from(t).select('*');
     if (rol !== 'admin') {
       // Chofer: sin tarifas ni valores monetarios (el servidor tampoco se los entrega).
-      const [vehiculos, recorridos, servicios, config] = await Promise.all([
+      const [vehiculos, recorridos, servicios, config, empresas] = await Promise.all([
         f('vehiculos').order('patente'), f('recorridos').eq('activo', true).order('orden').order('origen'),
-        this.sb.rpc('mi_servicio'), f('config')].map(p => p.then(r => this._d(r))));
+        this.sb.rpc('mi_servicio'), f('config'), f('empresas').eq('activo', true).order('orden').order('nombre')].map(p => p.then(r => this._d(r))));
       const cfg = {}; config.forEach(c => cfg[c.clave] = c.valor);
-      return { vehiculos, recorridos, servicios, tarifas: [], config: cfg };
+      return { vehiculos, recorridos, servicios, tarifas: [], config: cfg, empresas: empresas || [] };
     }
-    const [vehiculos, recorridos, servicios, tarifas, config] = await Promise.all([
+    const [vehiculos, recorridos, servicios, tarifas, config, empresas] = await Promise.all([
       f('vehiculos').order('patente'), f('recorridos').order('orden').order('origen'), f('servicios').order('empresa'),
-      f('tarifas').order('desde'), f('config')].map(p => p.then(r => this._d(r))));
+      f('tarifas').order('desde'), f('config'), f('empresas').order('orden').order('nombre')].map(p => p.then(r => this._d(r))));
     const cfg = {}; config.forEach(c => cfg[c.clave] = c.valor);
-    return { vehiculos, recorridos, servicios, tarifas, config: cfg };
+    return { vehiculos, recorridos, servicios, tarifas, config: cfg, empresas: empresas || [] };
   }
   async periodo(desde, hasta) {
     const q = `and(inicio.gte."${desde}",inicio.lt."${hasta}"),fin.is.null`;
@@ -270,6 +271,9 @@ function demoCharlas(S) {
   charlas.filter(c => c.estado === 'realizada').forEach((c, k) => vs.forEach((v, i) => { if ((i + k) % 5 === 3) return; asistencias.push({ id: 'asi-' + uid(), charla_id: c.id, vehiculo_id: v.id, chofer_id: 'u-' + v.id, chofer_nombre: v.chofer_nombre, hora: new Date(new Date(c.fecha).getTime() + (i % 6) * 6e4 - 5 * 6e4).toISOString(), foto: i % 4 === 1 ? null : 'demo:asistencia', lat: DEMO_CENTRO[0], lng: DEMO_CENTRO[1], origen: i % 7 === 2 ? 'admin' : 'chofer', observaciones: i % 7 === 2 ? 'Firmó la planilla en papel' : '' }); }));
   return { charlas, asistencias };
 }
+// Empresas del modo demo (nombres inventados)
+function demoEmpresas() { return [['PLANTA NORTE', 1], ['LOGÍSTICA SUR', 2], ['FORESTAL CENTRO', 3]].map(([nombre, orden], i) => ({ id: 'emp-' + i, nombre, activo: true, orden })); }
+const demoEmpOrden = l => (l || []).slice().sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre));
 function demoSeed() {
   let seed = 11; const r = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   const pick = a => a[Math.floor(r() * a.length)], ri = (a, b) => a + Math.floor(r() * (b - a + 1));
@@ -385,12 +389,13 @@ class DemoDB {
     if (!this.s.charlas) { const c = demoCharlas(this.s); this.s.charlas = c.charlas; this.s.asistencias = c.asistencias; }
     if (!this.s.relevos) this.s.relevos = demoRelevos(this.s);
     if (!this.s.cambios) this.s.cambios = demoCambios(this.s);
+    if (!this.s.empresas) this.s.empresas = demoEmpresas();
     this._initPos(); this._save();
     setInterval(() => this._tick(), 5000);
   }
   _save() { try { localStorage.setItem(this.k, JSON.stringify(this.s)); } catch (e) { } }
   _emit() { this.cbC.forEach(f => f()); }
-  reiniciar() { this.s = demoSeed(); this.s.novedades = demoNovedades(this.s); this.s.usos = demoUsos(this.s); this.s.adicionales = demoAdicionales(this.s); const dc = demoCharlas(this.s); this.s.charlas = dc.charlas; this.s.asistencias = dc.asistencias; this.s.relevos = demoRelevos(this.s); this.s.cambios = demoCambios(this.s); this._initPos(); this._save(); }
+  reiniciar() { this.s = demoSeed(); this.s.empresas = demoEmpresas(); this.s.novedades = demoNovedades(this.s); this.s.usos = demoUsos(this.s); this.s.adicionales = demoAdicionales(this.s); const dc = demoCharlas(this.s); this.s.charlas = dc.charlas; this.s.asistencias = dc.asistencias; this.s.relevos = demoRelevos(this.s); this.s.cambios = demoCambios(this.s); this._initPos(); this._save(); }
   _initPos() {
     const S = this.s; S.ubic = S.ubic || {}; S.pos = S.pos || {};
     S.turnos.filter(t => !t.fin).forEach((t, i) => {
@@ -433,8 +438,8 @@ class DemoDB {
   }
   async catalogos(rol) {
     const S = this.s;
-    if (rol !== 'admin') { const p = await this.perfil(); return clone({ vehiculos: S.vehiculos, recorridos: S.recorridos.filter(r => r.activo), servicios: S.servicios.filter(s => s.vehiculo_id === (p && p.vehiculo_id) && s.activo).map(s => ({ id: s.id, empresa: s.empresa, vehiculo_id: s.vehiculo_id, km_por_servicio: s.km_por_servicio, activo: s.activo })), tarifas: [], config: S.config }); }
-    return clone({ vehiculos: S.vehiculos, recorridos: S.recorridos, servicios: S.servicios, tarifas: S.tarifas, config: S.config });
+    if (rol !== 'admin') { const p = await this.perfil(); return clone({ vehiculos: S.vehiculos, recorridos: S.recorridos.filter(r => r.activo), servicios: S.servicios.filter(s => s.vehiculo_id === (p && p.vehiculo_id) && s.activo).map(s => ({ id: s.id, empresa: s.empresa, vehiculo_id: s.vehiculo_id, km_por_servicio: s.km_por_servicio, activo: s.activo })), tarifas: [], config: S.config, empresas: demoEmpOrden(S.empresas).filter(e => e.activo) }); }
+    return clone({ vehiculos: S.vehiculos, recorridos: S.recorridos, servicios: S.servicios, tarifas: S.tarifas, config: S.config, empresas: demoEmpOrden(S.empresas) });
   }
   async periodo(desde, hasta) {
     const S = this.s, en = x => x >= desde && x < hasta;
@@ -521,6 +526,7 @@ class DemoDB {
   }
   async iniciarVale(o) {
     if (o.tramo_libre) { const k = Number(o.km) || 0; if (k < 0 || k > 2000) throw new Error('Los km del tramo tienen que estar entre 0 y 2.000.'); o = { ...o, km: k, recorrido_id: null, tipo: 'km' }; }
+    o = { ...o, empresa: String(o.empresa || '').trim().slice(0, 80) }; { const r = o.recorrido_id && this.s.recorridos.find(x => x.id === o.recorrido_id); if (r && r.empresa) o.empresa = r.empresa; }
     if (this.s.vales.some(v => v.vehiculo_id === o.vehiculo_id && !v.fin)) throw new Error('Ya hay un viaje en curso para este vehículo.');
     if ((this.s.adicionales || []).some(x => x.vehiculo_id === o.vehiculo_id && !x.fin)) throw new Error('Hay un viaje adicional en curso. Finalizalo antes de empezar otro viaje.');
     const v = { id: this.s.nVale++, inicio: new Date().toISOString(), fin: null, foto: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: this._nombre(o.vehiculo_id), ...o };
@@ -647,6 +653,9 @@ class DemoDB {
     if (o.id != null) { const x = arr.find(x => String(x.id) === String(o.id)); if (!x) throw new Error('No se pudo guardar (ya no existe).'); const soloRevision = tabla === 'novedades' && Object.keys(o).every(k => ['id', 'revisada', 'nota_admin', 'resolucion'].includes(k));
       if (tabla === 'novedades' && ['revisada', 'nota_admin', 'resolucion'].some(k => k in o && o[k] !== x[k])) o.respuesta_vista = null;
       if ((tabla === 'vales' || tabla === 'marcas') && ['asignado', 'nota_admin'].some(k => k in o && o[k] !== x[k])) o.aviso_visto = null;
+      // Mismas reglas que el servidor: el vale toma la empresa del recorrido; un recorrido que recibe km o empresa se los pasa a sus vales
+      if (tabla === 'vales' && o.recorrido_id && o.recorrido_id !== x.recorrido_id) { const r = this.s.recorridos.find(z => z.id === o.recorrido_id); if (r && r.empresa) o.empresa = r.empresa; }
+      if (tabla === 'recorridos') { const vs = this.s.vales.filter(v => v.recorrido_id === x.id); if (!Number(x.km) && Number(o.km) > 0) vs.filter(v => !Number(v.km)).forEach(v => v.km = Number(o.km)); if (!x.empresa && o.empresa) vs.filter(v => !v.empresa).forEach(v => v.empresa = o.empresa); }
       Object.assign(x, o, ['turnos', 'vales', 'cargas', 'marcas', 'checks', 'novedades', 'usos', 'adicionales', 'relevos', 'cambios_vehiculo'].includes(tabla) && !soloRevision ? { editado: new Date().toISOString() } : {}); o = x; }
     else {
       o = { ...o, id: tabla.slice(0, 3) + '-' + uid() };
