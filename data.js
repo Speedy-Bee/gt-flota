@@ -525,9 +525,8 @@ class DemoDB {
     const S = this.s;
     if (S.turnos.some(t => t.vehiculo_id === o.vehiculo_id && !t.fin)) throw new Error('Ya hay un turno abierto para este vehículo.');
     if ((S.usos || []).some(u => u.vehiculo_id === o.vehiculo_id && !u.fin)) throw new Error('Terminá primero el uso fuera de turno que está en curso.');
-    const uu = Math.max(-1, ...(S.usos || []).filter(u => u.vehiculo_id === o.vehiculo_id && u.fin).map(u => u.odo_fin)); if (uu >= 0 && o.odo_ini < uu) throw new Error(`El kilometraje (${o.odo_ini}) no puede ser menor al del último uso fuera de turno (${uu}).`);
+    const uu = Math.max(-1, ...(S.usos || []).filter(u => u.vehiculo_id === o.vehiculo_id && u.fin).map(u => u.odo_fin));
     const u = S.turnos.filter(t => t.vehiculo_id === o.vehiculo_id && t.fin).sort((a, b) => a.fin.localeCompare(b.fin)).pop();
-    if (u && o.odo_ini < u.odo_fin) throw new Error(`El kilometraje (${o.odo_ini}) no puede ser menor al del último cierre (${u.odo_fin}).`);
     const { check, ...resto } = o, nom = this._nombre(o.vehiculo_id);
     const t = { id: 'tur-' + uid(), inicio: new Date().toISOString(), fin: null, odo_fin: null, foto_fin: null, ...resto, chofer_nombre: nom, gap: u ? o.odo_ini - u.odo_fin : 0 };
     S.turnos.push(t);
@@ -595,7 +594,6 @@ class DemoDB {
     const S = this.s;
     if (S.turnos.some(t => t.vehiculo_id === o.vehiculo_id && !t.fin)) throw new Error('Hay un turno abierto en este vehículo. El uso fuera de turno se registra con el turno cerrado.');
     if (S.usos.some(u => u.vehiculo_id === o.vehiculo_id && !u.fin)) throw new Error('Ya hay un uso fuera de turno en curso.');
-    const ult = this._ultimoOdo(o.vehiculo_id); if (ult >= 0 && o.odo_ini < ult) throw new Error(`El kilometraje (${o.odo_ini}) no puede ser menor al último registrado (${ult}).`);
     const u = { id: 'uso-' + uid(), inicio: new Date().toISOString(), fin: null, odo_fin: null, fotos: [], detalle: '', editado: null, chofer_id: 'u-' + o.vehiculo_id, chofer_nombre: this._nombre(o.vehiculo_id), ...o };
     S.usos.push(u); S.ubic[o.vehiculo_id] = { vehiculo_id: o.vehiculo_id, lat: o.lat_ini || DEMO_CENTRO[0], lng: o.lng_ini || DEMO_CENTRO[1], velocidad: 0, precision: 10, actualizado: new Date().toISOString() };
     this._save(); this._emit(); return clone(u);

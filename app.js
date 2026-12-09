@@ -689,7 +689,7 @@ const accChofer = {
     if (!A.tmp.um) throw new Error('Elegí para qué usás el vehículo.');
     if (A.tmp.um === 'otro' && !det) { $('#udet') && $('#udet').focus(); throw new Error('Contá el motivo en el detalle.'); }
     if (!(o >= 0)) { $('#uodo') && $('#uodo').focus(); throw new Error('Ingresá el kilometraje del tablero.'); }
-    if (u && o < u.odo) throw new Error(`El kilometraje no puede ser menor al último registrado (${nf(u.odo)}).`);
+    if (u && o < u.odo && A.tmp.okMenorU !== o) { A.tmp.okMenorU = o; throw new Error(`Es menor al último registrado (${nf(u.odo)}). Si el tablero marca ${nf(o)}, tocá "Empezar" otra vez: se guarda y administración lo revisa.`); }
     if (u && o - u.odo > 300 && A.tmp.okGapU !== o) { A.tmp.okGapU = o; throw new Error(`Son ${nf(o - u.odo)} km más que el último registro (${nf(u.odo)}). Revisá el número; si está bien, tocá "Empezar" otra vez.`); }
     const g = await ubicAhora(), foto = await subirTmpFoto('fuera-inicio', 'fuso');
     await A.db.iniciarUso({ vehiculo_id: A.vid, chofer_id: A.perfil.id, odo_ini: o, motivo: A.tmp.um, detalle: det, fotos: foto ? [foto] : [], lat_ini: g && g.lat, lng_ini: g && g.lng });
@@ -719,7 +719,7 @@ const accChofer = {
   abrirTurno: () => ocupado(async () => {
     const o = parseInt($('#odo').value, 10), u = ultimoReg(A.est);
     if (!(o >= 0)) throw new Error('Ingresá el kilometraje del tablero.');
-    if (u && o < u.odo) throw new Error(`El kilometraje no puede ser menor al ${u.txt} (${nf(u.odo)}).`);
+    if (u && o < u.odo && A.tmp.okMenor !== o) { A.tmp.okMenor = o; throw new Error(`Es menor al ${u.txt} (${nf(u.odo)}). Si el tablero marca ${nf(o)}, tocá "Iniciar turno" otra vez: se guarda y administración lo revisa.`); }
     if (u && o - u.odo > 300 && A.tmp.okGap !== o) { A.tmp.okGap = o; throw new Error(`Son ${nf(o - u.odo)} km más que en el ${u.txt} (${nf(u.odo)}). Revisá el número; si está bien, tocá "Iniciar turno" otra vez.`); }
     if (!A.tmp.items || CHECK_ITEMS.some(([k]) => typeof A.tmp.items[k] !== 'boolean')) { A.pant = 'check'; renderChofer(); throw new Error('Primero completá el check pre-uso.'); }
     const g = await ubicAhora(), foto = await subirTmpFoto('tablero-inicio'), fotoCheck = await subirTmpFoto('check', 'fotoCheck');
