@@ -553,6 +553,7 @@ function renderChofer() {
     h = `<div style="text-align:center;padding-top:50px"><div style="font-size:54px;color:var(--ok)">✓</div><h3>${esc(A.tmp.msg)}</h3><div class="stamp">${esc(A.tmp.det)}</div><button class="big-btn" data-ch="home">Listo</button></div>`;
   } else { A.pant = 'home'; return renderChofer(); }
   $('#pbody').innerHTML = h;
+  decorarBotones();
   fotosRemotas($('#pbody'));
   if (p === 'radio') GTRadio.montar(); else GTRadio.pintar();
   if (p === 'tFin') prevKm();
@@ -561,6 +562,18 @@ function totalComb() { const lt = parseFloat(A.tmp.clt), pl = parseFloat(A.tmp.c
 // Servicios fijos del vehículo, ordenados por el horario que figura en el nombre (ej. "05 hs", "7.30 hs")
 const horaSrv = n => { const m = String(n).match(/(\d{1,2})(?:[.:](\d{2}))?\s*hs/i); return m ? +m[1] * 60 + (+m[2] || 0) : 9999; };
 function misServicios() { return A.cat.servicios.filter(s => s.vehiculo_id === A.vid && s.activo).sort((a, b) => horaSrv(a.empresa) - horaSrv(b.empresa) || a.empresa.localeCompare(b.empresa)); }
+// Botones del chofer con color propio, borde marcado e ícono estilo iPhone (íconos en web/ico)
+const BOTON_ICO = { check: ['turno', 'verde'], tFin: ['cerrar', 'grafito'], uIni: ['fuera', 'violeta'], uFin: ['fuera', 'violeta'], comb: ['combustible', 'ambar'], radio: ['radio', 'celeste'], nov: ['novedad', 'rojo'],
+  rIni: ['relevo', 'indigo'], rFin: ['relevo', 'indigo'], cvIni: ['cambio', 'azul'], cvFin: ['cambio', 'azul'], nuevo: ['viaje', 'naranja'], fin: ['viaje', 'naranja'], marca: ['servicio', 'naranja'], aIni: ['adicional', 'rosa'], aFin: ['adicional', 'rosa'], charlas: ['charlas', 'lila'] };
+function decorarBotones() {
+  document.querySelectorAll('#pbody .big-btn[data-ch]').forEach(b => {
+    const d = BOTON_ICO[b.dataset.ch]; if (!d || b.classList.contains('ib')) return;
+    const r = b.querySelector('.rh-ico'); if (r) r.remove();
+    b.classList.add('ib', 'ib-' + d[1]);
+    b.insertAdjacentHTML('afterbegin', `<span class="app-ico"><img src="ico/${d[0]}.png" alt=""></span>`);
+    b.innerHTML = b.innerHTML.replace(/(<\/span>)([^<]+)/, '$1<span class="ib-t">$2</span>');
+  });
+}
 function botonCharlas() { const n = ((A.mc && A.mc.charlas) || []).filter(c => ['proxima', 'abierta'].includes(estadoCharla(c).e)).length; return `<button class="big-btn alt charlas-btn" data-ch="charlas">Charlas de seguridad${n ? ` <span class="cnt">${n}</span>` : ''}</button>`; }
 function catalogoFresco() { if (Date.now() - (A.catHora || 0) < 60e3) return; const p = A.pant; refrescarCatalogo().then(() => { if (A.pant === p) { guardarCampos(); renderChofer(); } }).catch(e => console.warn(e)); }
 function prevKm() { const el = $('#kmprev'), tu = A.est.turno; if (!el || !tu) return; const k = parseInt($('#odo').value, 10) - tu.odo_ini; el.textContent = k >= 0 ? `Recorriste ${nf(k)} km en este turno.` : ''; }

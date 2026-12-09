@@ -395,3 +395,23 @@ details.ficha-sec[open] summary{margin-bottom:10px}
 #pane th.c,#pane td.c{text-align:center}
 .estr-si{color:#2f9e44;font-weight:800}.estr-no{color:light-dark(#c92a2a,#ff8590);font-weight:800}
 .estr-podio .estrellas{display:flex;margin:4px 0 2px}
+/* 1.3.9 · botones del chofer: un color por acción, borde marcado e ícono estilo iPhone */
+#pbody .big-btn.ib{--c:#1f6fd1;--cbg:light-dark(#eef4fd,#14233a);--ct:light-dark(#174f97,#9cc4ff);display:flex;align-items:center;gap:14px;text-align:left;padding:9px 16px 9px 10px;min-height:72px;border:2.5px solid var(--c)!important;border-radius:18px;background:var(--cbg)!important;color:var(--ct)!important;box-shadow:0 2px 0 color-mix(in srgb,var(--c) 45%,transparent),0 6px 14px -8px color-mix(in srgb,var(--c) 60%,transparent);transition:transform .08s}
+#pbody .big-btn.ib:active:not(:disabled){transform:translateY(2px);box-shadow:0 0 0 color-mix(in srgb,var(--c) 45%,transparent)}
+#pbody .big-btn.ib .ib-t{flex:1}
+#pbody .big-btn.ib .app-ico{flex:none;width:52px;height:52px;border-radius:13px;background:linear-gradient(180deg,#fff,#f1f3f6);border:1px solid color-mix(in srgb,var(--c) 35%,#d0d4da);box-shadow:0 1px 2px #0000002e,inset 0 1px 0 #fff;display:grid;place-items:center;overflow:hidden}
+#pbody .big-btn.ib .app-ico img{width:78%;height:78%;object-fit:contain}
+#pbody .big-btn.ib .cnt{background:var(--c)}
+#pbody .big-btn.ib:disabled{--c:#9aa0a8;--cbg:var(--card2);--ct:var(--mut);opacity:.6;box-shadow:none}
+#pbody .big-btn.ib:disabled .app-ico img{filter:grayscale(1)}
+.ib-verde{--c:#2b8a3e!important;--cbg:light-dark(#e9f7ed,#0f2a18)!important;--ct:light-dark(#1e6b30,#7fdc98)!important}
+.ib-grafito{--c:#495057!important;--cbg:light-dark(#f1f3f5,#22262c)!important;--ct:light-dark(#343a40,#ced4da)!important}
+.ib-violeta{--c:#9c36b5!important;--cbg:light-dark(#f8ecfb,#2a1330)!important;--ct:light-dark(#7a2890,#e3a6f0)!important}
+.ib-ambar{--c:#e67700!important;--cbg:light-dark(#fff4e0,#33230a)!important;--ct:light-dark(#a85600,#ffc56b)!important}
+.ib-celeste{--c:#1098ad!important;--cbg:light-dark(#e6f8fb,#0c2a30)!important;--ct:light-dark(#0b7285,#7fdcec)!important}
+.ib-rojo{--c:#e03131!important;--cbg:light-dark(#fff0f0,#341414)!important;--ct:light-dark(#b02525,#ff9b9b)!important}
+.ib-indigo{--c:#4263eb!important;--cbg:light-dark(#edf1ff,#161d3a)!important;--ct:light-dark(#3048c0,#a9b9ff)!important}
+.ib-azul{--c:#1c7ed6!important;--cbg:light-dark(#e7f3ff,#0f2236)!important;--ct:light-dark(#1864ab,#8ec5ff)!important}
+.ib-naranja{--c:#ff6600!important;--cbg:light-dark(#fff1e6,#35200d)!important;--ct:light-dark(#c24e00,#ffae70)!important}
+.ib-rosa{--c:#c2255c!important;--cbg:light-dark(#fdeef4,#331420)!important;--ct:light-dark(#a01d4c,#ff9cc0)!important}
+.ib-lila{--c:#6741d9!important;--cbg:light-dark(#f2eefe,#1f1638)!important;--ct:light-dark(#5233b8,#c3b2ff)!important}
