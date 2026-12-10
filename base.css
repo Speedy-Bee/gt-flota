@@ -463,3 +463,7 @@ details.ficha-sec[open] summary{margin-bottom:10px}
 .side nav details.sgrp summary .app-ico.grp{width:26px;height:26px;border-radius:7px;border-color:var(--c)}
 .side nav details.sgrp summary{gap:9px}
 .side nav details.sgrp summary>span.app-ico.grp{flex:none}.side nav details.sgrp summary>span:nth-child(2){flex:1}
+/* 1.4.6 · cierre por empresa */
+#pane .chips label.chip-o{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;min-height:40px;border-radius:999px;cursor:pointer;font-size:15px;flex-direction:row}
+#pane .chips label.chip-o input{width:18px;height:18px;min-height:0;margin:0;flex:none;accent-color:var(--blue)}
+#pane .chips label.chip-o:has(input:checked){border-color:var(--blue);background:var(--blue2)}
