@@ -323,7 +323,7 @@ function pVales() {
   const pe = {}; A.per.vales.filter(x => !A.f.veh || x.vehiculo_id === A.f.veh).forEach(x => { const k = x.empresa || '-', o = pe[k] = pe[k] || { n: 0, km: 0 }; o.n++; o.km += Number(x.km) || 0; });
   const empOpts = Object.keys(pe).sort((a, b) => (a === '-') - (b === '-') || a.localeCompare(b));
   return `<h2>Vales</h2>
-  <div class="filters"><div><label for="fveh">Vehículo</label>${selVeh('fveh', A.f.veh, true)}</div>
+  <div class="filters"><div><label for="fveh">Vehículo</label>${selVeh('fveh', A.f.veh)}</div>
   <div><label for="fq">Mostrar</label><select id="fq"><option value="">Todos</option>${[['sinfoto', 'Sin foto'], ['curso', 'En curso'], ['cortos', 'Viajes cortos y gestiones']].map(([k, t]) => `<option value="${k}"${A.f.q === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
   <div><label for="femp">Empresa</label><select id="femp"><option value="">Todas</option>${empOpts.map(k => `<option value="${esc(k)}"${A.f.emp === k ? ' selected' : ''}>${k === '-' ? 'Sin empresa' : esc(k)}</option>`).join('')}</select></div>
   <div><label for="fn">Buscar N° de vale</label><input id="fn" inputmode="numeric" value="${esc(A.f.n || '')}"></div></div>
