@@ -7,6 +7,11 @@ const GRUPOS = { op: ['control', 'ficha', 'estr', 'sitrack', 'mapa', 'turnos', '
 // Menú lateral en grupos desplegables
 const SECCIONES = [['vivo', '📡 En tiempo real', ['control', 'mapa', 'sitrack']], ['oper', '🚗 Operación', ['turnos', 'fuera', 'checks', 'vales', 'adic', 'comb', 'nov']],
   ['chof', '👤 Choferes', ['ficha', 'relev', 'camb', 'charlas', 'estr']], ['cli', '🏢 Clientes', ['serv', 'liq', 'tar']], ['inf', '📄 Informes', ['inf']], ['cfg', '⚙️ Configuración', ['cfgv', 'cfgr', 'cfge', 'cfgs']]];
+// Ícono estilo iPhone de cada sección (web/ico) y color de cada grupo del menú
+const PANEL_ICO = { control: 'control', mapa: 'mapa', sitrack: 'radio', turnos: 'turnos-km', fuera: 'fuera', checks: 'checks', vales: 'viaje', adic: 'adicional', comb: 'combustible', nov: 'novedad',
+  ficha: 'buscar', relev: 'relevo', camb: 'cambio', charlas: 'charlas', estr: 'estrellas', serv: 'servicio', liq: 'liquidacion', tar: 'tarifa', inf: 'informes', cfgv: 'vehiculos', cfgr: 'recorridos', cfge: 'empresas', cfgs: 'servcfg' };
+const SEC_COLOR = { vivo: 'celeste', oper: 'naranja', chof: 'indigo', cli: 'verde', inf: 'grafito', cfg: 'violeta' };
+const icoTab = (k, cls = '') => PANEL_ICO[k] ? `<span class="app-ico ${cls}"><img src="ico/${PANEL_ICO[k]}.png" alt=""></span>` : '';
 const mesActual = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
 const rangoMes = m => { const [y, mm] = m.split('-').map(Number); return [new Date(y, mm - 1, 1), new Date(y, mm, 1)]; };
 const nombreMes = m => { const [y, mm] = m.split('-').map(Number); return new Date(y, mm - 1, 1).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }); };
@@ -114,8 +119,8 @@ async function iniciarPanel() {
   </header>
   <nav class="toolbar" aria-label="Menú">
     ${[['op', 'Operación'], ['cli', 'Clientes'], ['inf', 'Informes'], ['cfg', 'Configuración']].map(([g, l]) => `<details class="dd"><summary>${l}</summary><div class="menu" data-g="${g}"></div></details>`).join('')}
-    <button class="tb pri" data-go="mapa">Mapa en vivo</button>
-    <button class="tb" data-go="inf">Informe PDF</button>
+    <button class="tb pri" data-go="mapa">${icoTab('mapa', 'mini')}Mapa en vivo</button>
+    <button class="tb" data-go="inf">${icoTab('inf', 'mini')}Informe PDF</button>
     ${lupaHTML('lupa')}
   </nav>
   <section class="band"><div class="shell">
@@ -165,9 +170,9 @@ function renderPanel() {
   const cn = cuentas(), lab = k => TABS.find(t => t[0] === k)[1], badge = k => `<span class="cnt ${cn[k][1] && cn[k][0] ? cn[k][1] : ''}">${cn[k][0] === '' ? '·' : cn[k][0]}</span>`;
   const abiertos = (() => { try { return JSON.parse(localStorage.getItem('gtflota-side') || 'null') || { vivo: true }; } catch (e) { return { vivo: true }; } })();
   $('#sidenav').innerHTML = SECCIONES.map(([s, t, ks]) => { const roj = ks.reduce((a, k) => a + (cn[k] && cn[k][1] === 'r' ? Number(cn[k][0]) || 0 : 0), 0), dentro = ks.includes(A.tab);
-    return `<details class="sgrp" data-s="${s}"${dentro || abiertos[s] ? ' open' : ''}><summary><span>${t}</span>${roj ? `<span class="cnt r">${roj}</span>` : ''}</summary>${ks.map(k => `<button data-go="${k}" aria-current="${A.tab === k}">${badge(k)}${lab(k)}</button>`).join('')}</details>`; }).join('');
+    return `<details class="sgrp ib-${SEC_COLOR[s]}" data-s="${s}"${dentro || abiertos[s] ? ' open' : ''}><summary><span>${t}</span>${roj ? `<span class="cnt r">${roj}</span>` : ''}</summary>${ks.map(k => `<button data-go="${k}" aria-current="${A.tab === k}">${icoTab(k)}<span class="sl-t">${lab(k)}</span>${badge(k)}</button>`).join('')}</details>`; }).join('');
   $('#sidenav').querySelectorAll('details.sgrp').forEach(d => d.addEventListener('toggle', () => { const o = {}; $('#sidenav').querySelectorAll('details.sgrp').forEach(x => o[x.dataset.s] = x.open); try { localStorage.setItem('gtflota-side', JSON.stringify(o)); } catch (e) { } }));
-  document.querySelectorAll('.dd .menu').forEach(m => m.innerHTML = GRUPOS[m.dataset.g].map(k => `<button data-go="${k}"><span>${lab(k)}</span>${badge(k)}</button>`).join(''));
+  document.querySelectorAll('.dd .menu').forEach(m => m.innerHTML = GRUPOS[m.dataset.g].map(k => `<button data-go="${k}">${icoTab(k, 'mini')}<span style="flex:1">${lab(k)}</span>${badge(k)}</button>`).join(''));
   $('#mes').value = A.mes;
   const f = { control: pControl, mapa: pMapa, turnos: pTurnos, fuera: pFuera, checks: pChecks, vales: pVales, adic: pAdic, relev: pRelevos, camb: pCambios, radio: pRadio, charlas: pCharlas, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfge: pCfgE, ficha: pFicha, estr: pEstr, sitrack: pSitrack, cfgs: pCfgS }[A.tab];
   $('#pane').innerHTML = f();
@@ -628,7 +633,7 @@ async function cargarAccesos() {
 function pCfgR() {
   const TT = { km: 'Recorrido (por km)', celulosa: 'Viaje corto celulosa', piray: 'Viaje corto Piray', gestion: 'Gestión planta celulosa' };
   const sinEmp = A.cat.recorridos.filter(r => r.activo && !r.empresa).length, sinKm = A.cat.recorridos.filter(r => r.activo && r.tipo === 'km' && !Number(r.km)).length;
-  return `<div class="hdr"><h2>Recorridos</h2><button class="btn p" data-a="editRec">Agregar recorrido</button></div><p class="small muted">Lo que el chofer elige al iniciar un viaje. Los km y la empresa se cargan acá y salen solos en cada vale (también en los vales ya hechos con ese recorrido, si estaban vacíos).</p>
+  return `<div class="hdr"><h2>Recorridos</h2><div class="rowacts">${botonesExcel('recorridos')}<button class="btn p" data-a="editRec">Agregar recorrido</button></div></div><p class="small muted">Lo que el chofer elige al iniciar un viaje. Los km y la empresa se cargan acá y salen solos en cada vale (también en los vales ya hechos con ese recorrido, si estaban vacíos).</p>
   ${sinEmp || sinKm ? `<p class="small"><span class="tag a">Para completar</span> ${[sinEmp ? `${sinEmp} recorrido${sinEmp > 1 ? 's' : ''} sin empresa` : '', sinKm ? `${sinKm} sin km` : ''].filter(Boolean).join(' · ')}</p>` : ''}
   <div class="scroll"><table class="stack"><thead><tr><th>Origen</th><th>Destino</th><th>Empresa</th><th class="n">Km</th><th>Tipo</th><th class="n">Orden</th><th>Estado</th><th></th></tr></thead><tbody>
   ${A.cat.recorridos.map(r => `<tr><td>${esc(r.origen)}</td><td>${esc(r.destino)}</td><td>${r.empresa ? esc(r.empresa) : '<span class="tag a">Sin empresa</span>'}</td><td class="n">${nf(r.km, 1)}</td><td>${TT[r.tipo]}</td><td class="n">${r.orden}</td><td>${r.activo ? '<span class="tag ok">Activo</span>' : '<span class="tag g">Inactivo</span>'}</td><td><button class="btn sm" data-a="editRec" data-id="${r.id}">Editar</button></td></tr>`).join('')}
@@ -640,13 +645,13 @@ const optsEmp = (actual, vacio = 'Sin empresa') => { const l = EMPS().filter(e =
 const tagEmp = e => e ? ` <span class="tag emp">${esc(e)}</span>` : '';
 function pCfgE() {
   const l = EMPS(), uso = n => A.cat.recorridos.filter(r => r.empresa === n).length;
-  return `<div class="hdr"><h2>Empresas</h2><button class="btn p" data-a="editEmp">Agregar empresa</button></div><p class="small muted">Para quién se hace cada viaje. Se elige en cada recorrido (Configuración → Recorridos) y el chofer la elige cuando escribe un tramo que no está en la lista.</p>
+  return `<div class="hdr"><h2>Empresas</h2><div class="rowacts">${botonesExcel('empresas')}<button class="btn p" data-a="editEmp">Agregar empresa</button></div></div><p class="small muted">Para quién se hace cada viaje. Se elige en cada recorrido (Configuración → Recorridos) y el chofer la elige cuando escribe un tramo que no está en la lista.</p>
   <div class="scroll"><table class="stack"><thead><tr><th>Empresa</th><th class="n">Recorridos</th><th class="n">Orden</th><th>Estado</th><th></th></tr></thead><tbody>
   ${l.map(e => `<tr><td><strong>${esc(e.nombre)}</strong></td><td class="n">${uso(e.nombre)}</td><td class="n">${e.orden}</td><td>${e.activo ? '<span class="tag ok">Activa</span>' : '<span class="tag g">Inactiva</span>'}</td><td><button class="btn sm" data-a="editEmp" data-id="${e.id}">Editar</button></td></tr>`).join('') || '<tr><td class="empty" colspan="5">No hay empresas cargadas.</td></tr>'}
   </tbody></table></div>`;
 }
 function pCfgS() {
-  return `<div class="hdr"><h2>Servicios fijos</h2><button class="btn p" data-a="editSrv">Agregar servicio</button></div>
+  return `<div class="hdr"><h2>Servicios fijos</h2><div class="rowacts">${botonesExcel('servicios')}<button class="btn p" data-a="editSrv">Agregar servicio</button></div></div>
   <div class="box" style="max-width:520px"><h3>Control de diferencias</h3><div class="filters"><div><label for="umbral">Alertar si los km reales superan a los de vales en más de (%)</label><input id="umbral" type="number" min="5" max="100" value="${umbral()}"></div></div></div>
   <div class="scroll"><table class="stack"><thead><tr><th>Empresa</th><th>Vehículo</th><th class="n">Km por servicio</th><th class="n">Valor mensual</th><th class="n">Valor extra</th><th>Estado</th><th></th></tr></thead><tbody>
   ${A.cat.servicios.map(s => `<tr><td>${esc(s.empresa)}</td><td>${s.vehiculo_id ? PLATE(V(s.vehiculo_id).patente) : '—'}</td><td class="n">${nf(s.km_por_servicio)}</td><td class="n">${money(s.valor_mensual)}</td><td class="n">${money(s.valor_extra)}</td><td>${s.activo ? '<span class="tag ok">Activo</span>' : '<span class="tag g">Inactivo</span>'}</td><td><button class="btn sm" data-a="editSrv" data-id="${s.id}">Editar</button></td></tr>`).join('') || '<tr><td class="empty" colspan="7">No hay servicios cargados.</td></tr>'}
