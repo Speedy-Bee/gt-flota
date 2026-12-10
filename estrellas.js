@@ -82,11 +82,11 @@ async function cargarEstrellasPanel() {
 }
 function pEstr() {
   const P = A.estrP;
-  if (!P || P.mes !== A.mes) { cargarEstrellasPanel(); return '<h2>⭐ Reconocimientos</h2><p class="muted">Calculando las estrellas…</p>'; }
-  if (P.err) return `<h2>⭐ Reconocimientos</h2><p class="err">${esc(P.err)}</p>`;
+  if (!P || P.mes !== A.mes) { cargarEstrellasPanel(); return '<h2>Reconocimientos</h2><p class="muted">Calculando las estrellas…</p>'; }
+  if (P.err) return `<h2>Reconocimientos</h2><p class="err">${esc(P.err)}</p>`;
   const l = P.l.slice().sort((a, b) => b.n - a.n || b.c.turnos - a.c.turnos || String(a.c.nombre).localeCompare(b.c.nombre)), top = l.filter(x => x.n === 5), cinco = top.length;
   const podio = l.filter(x => x.c.turnos > 0).slice(0, 3);
-  return `<div class="hdr"><h2>⭐ Reconocimientos · ${esc(nombreMes(A.mes))}</h2><button class="btn" data-a="copiarEstr">Copiar para Excel</button></div>
+  return `<div class="hdr"><h2>Reconocimientos · ${esc(nombreMes(A.mes))}</h2><button class="btn" data-a="copiarEstr">Copiar para Excel</button></div>
   <p class="small muted">Cada chofer ve sus estrellas en la app. Se ganan por: <strong>perfil completo</strong> (foto, carnet, VTV y seguro al día), <strong>turnos prolijos</strong> (foto del odómetro al abrir y cerrar y check pre-uso en 9 de cada 10), <strong>viajes completos</strong> (foto del vale en 9 de cada 10; en combis, servicios marcados en 8 de cada 10 turnos), <strong>combustible con ticket</strong> (todas las cargas con foto y km) y <strong>al día</strong> (sin turnos abiertos más de 16 h, avisos leídos y tramos con km).</p>
   ${podio.length ? `<div class="estr-podio">${podio.map((x, i) => `<div class="kpi estr-p${i}"><span class="small muted">${['🥇', '🥈', '🥉'][i]} ${i === 0 ? 'Chofer del mes' : i + 1 + '° lugar'}</span><b style="font-size:20px;white-space:normal">${esc(x.c.nombre)}</b>${estrellasHTML(x.n)}<span class="small muted">${x.c.patente ? esc(x.c.patente) + ' · ' : ''}${x.c.turnos} turnos</span></div>`).join('')}</div>` : ''}
   <p class="small">${cinco ? `<strong>${cinco} ${ESTR.plural(cinco, 'chofer', 'choferes')} con 5 estrellas.</strong> ` : ''}Desempate: más turnos en el mes.</p>

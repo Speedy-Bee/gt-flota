@@ -54,11 +54,11 @@ function sitrackTramos() {
 
 /* ---------- pantalla ---------- */
 function pSitrack() {
-  if (!A.sit) { cargarSitrack(true); return '<h2>📡 Sitrack</h2><p class="muted">Cargando…</p>'; }
-  if (A.sit.err) return `<h2>📡 Sitrack</h2><p class="err">${esc(A.sit.err)}</p>`;
+  if (!A.sit) { cargarSitrack(true); return '<h2>Sitrack</h2><p class="muted">Cargando…</p>'; }
+  if (A.sit.err) return `<h2>Sitrack</h2><p class="err">${esc(A.sit.err)}</p>`;
   const P = sitrackTramos(), mal = P.filter(p => p.est === 'mal').length, ult = A.sit.l.reduce((m, x) => x.fecha > m ? x.fecha : m, '');
   const estTag = p => ({ ok: '<span class="tag ok">Coincide</span>', mal: '<span class="tag w">No coincide</span>', singt: '<span class="tag a">Sin datos en GT</span>', una: '<span class="tag g">Falta otra lectura</span>' }[p.est]);
-  return `<div class="hdr"><h2>📡 Comparación con Sitrack</h2><button class="btn p" data-a="sitImportar">Cargar reporte de Sitrack</button></div>
+  return `<div class="hdr"><h2>Comparación con Sitrack</h2><button class="btn p" data-a="sitImportar">Cargar reporte de Sitrack</button></div>
   <p class="small muted">Se compara lo que midió el GPS de Sitrack entre dos lecturas con lo que suman los odómetros cargados por los choferes en GT en el mismo período. El número del odómetro de Sitrack no es el del tablero (cuenta desde que se instaló el equipo), por eso se comparan <strong>los km recorridos</strong>, no los números. Cargá el reporte "Odómetro" de Sitrack seguido (por ejemplo, cada lunes) para ver los km de cada semana.</p>
   <p class="small">${ult ? `Última lectura: <strong>${fFecha(ult)} ${fHora(ult)}</strong> · ` : ''}${P.length} vehículos${mal ? ` · <span class="tag w">${mal} no ${mal === 1 ? 'coincide' : 'coinciden'}</span>` : ''}</p>
   <div class="scroll"><table><thead><tr><th>Patente</th><th>Chofer</th><th>Período comparado</th><th class="n">Km GPS (Sitrack)</th><th class="n">Km GT (odómetros)</th><th class="n">Diferencia</th><th>Estado</th><th class="n">Odómetro Sitrack</th><th class="n">Odómetro GT</th><th></th></tr></thead><tbody>

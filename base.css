@@ -460,3 +460,6 @@ details.ficha-sec[open] summary{margin-bottom:10px}
 #app .btn[data-a="pin"],#app .btn[data-a="datosChofer"]{border-color:#9c36b5;background:light-dark(#f8ecfb,#2a1330);color:light-dark(#7a2890,#e3a6f0)}
 #app .btn.p[data-a]{color:#fff;background:var(--blue);border-color:#174f97}
 .tb{border-width:2px!important}
+.side nav details.sgrp summary .app-ico.grp{width:26px;height:26px;border-radius:7px;border-color:var(--c)}
+.side nav details.sgrp summary{gap:9px}
+.side nav details.sgrp summary>span.app-ico.grp{flex:none}.side nav details.sgrp summary>span:nth-child(2){flex:1}
