@@ -2,8 +2,8 @@
 /* GT Flota 1.0.0 · panel de administración */
 
 const ESC = ['0 – 3.000 km', '3.001 – 3.500 km', '3.501 – 4.000 km', '4.001 – 4.500 km', '4.501 – 5.000 km'], TOPE = [3000, 3500, 4000, 4500, 5000];
-const TABS = [['control', 'Control'], ['ficha', '🔍 Buscar'], ['estr', '⭐ Reconocimientos'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['fuera', 'Fuera de turno'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['adic', 'Viajes adicionales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['relev', 'Relevos'], ['camb', 'Cambios de vehículo'], ['radio', 'Radio GT Flota'], ['charlas', 'Charlas de seguridad'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfge', 'Empresas'], ['cfgs', 'Servicios (config.)']];
-const GRUPOS = { op: ['control', 'ficha', 'estr', 'mapa', 'turnos', 'fuera', 'checks', 'vales', 'adic', 'comb', 'nov', 'relev', 'camb', 'radio', 'charlas'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfge', 'cfgs'] };
+const TABS = [['control', 'Control'], ['ficha', '🔍 Buscar'], ['estr', '⭐ Reconocimientos'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['fuera', 'Fuera de turno'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['adic', 'Viajes adicionales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['relev', 'Relevos'], ['camb', 'Cambios de vehículo'], ['charlas', 'Charlas de seguridad'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfge', 'Empresas'], ['cfgs', 'Servicios (config.)']];
+const GRUPOS = { op: ['control', 'ficha', 'estr', 'mapa', 'turnos', 'fuera', 'checks', 'vales', 'adic', 'comb', 'nov', 'relev', 'camb', 'charlas'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfge', 'cfgs'] };
 const mesActual = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
 const rangoMes = m => { const [y, mm] = m.split('-').map(Number); return [new Date(y, mm - 1, 1), new Date(y, mm, 1)]; };
 const nombreMes = m => { const [y, mm] = m.split('-').map(Number); return new Date(y, mm - 1, 1).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }); };
@@ -120,7 +120,7 @@ async function iniciarPanel() {
     <div class="main">${A.db.demo ? '<p class="demo-note">Modo demo: datos de ejemplo guardados en este navegador.</p>' : ''}<div id="pane"></div></div>
   </div></section>`;
   $('#btnSalir').onclick = () => { clearInterval(A.relojT); salir(); };
-  GTRadio.onAbrir = () => irTab('radio'); GTRadio.iniciar();
+  // Radio GT Flota desactivada (1.4.1): no se usa
   const tick = () => { const d = new Date(), c = $('#clock'); if (c) c.textContent = fFechaL(d) + ' ' + fHora(d); }; tick(); clearInterval(A.relojT); A.relojT = setInterval(tick, 30000);
   $('#mes').onchange = e => { if (/^\d{4}-\d{2}$/.test(e.target.value)) { A.mes = e.target.value; cargarPeriodo(); } };
   document.querySelectorAll('.dd').forEach(d => d.addEventListener('toggle', () => { if (d.open) document.querySelectorAll('.dd[open]').forEach(x => { if (x !== d) x.open = false; }); }));
@@ -165,7 +165,6 @@ function renderPanel() {
   const f = { control: pControl, mapa: pMapa, turnos: pTurnos, fuera: pFuera, checks: pChecks, vales: pVales, adic: pAdic, relev: pRelevos, camb: pCambios, radio: pRadio, charlas: pCharlas, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfge: pCfgE, ficha: pFicha, estr: pEstr, cfgs: pCfgS }[A.tab];
   $('#pane').innerHTML = f();
   fotosRemotas($('#pane'));
-  if (A.tab === 'radio') GTRadio.montar();
   if (A.tab === 'mapa') mapaIniciar();
   if (A.tab === 'cfgv') cargarAccesos();
   marcarDesbordes(); setTimeout(marcarDesbordes, 400);

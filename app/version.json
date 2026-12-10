@@ -1,5 +1,5 @@
 {
- "publicado": "2026-12-09 12:51",
+ "publicado": "2026-12-10 14:09",
  "apk": {
   "version": "1.3.2",
   "codigo": 10302,
@@ -8,10 +8,10 @@
   "notas": "Ahora administración te responde las novedades y te llega el aviso."
  },
  "web": {
-  "version": "1.4.0",
+  "version": "1.4.1",
   "codigoMin": 10209,
-  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.4.0.zip",
-  "sha256": "300719497ca64768912c56c7322aef8964b261716ef1765e83c2aef37145e62a",
-  "notas": "El kilometraje menor al anterior se puede guardar (con aviso)"
+  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.4.1.zip",
+  "sha256": "181adbeedd77eeab167c3bcfb77cfbc4e79158c43f202476ce1e2e3da12c7fca",
+  "notas": "Se quitó la Radio GT Flota"
  }
 }
