@@ -100,6 +100,8 @@ class SupaDB {
   async iniciarRelevo(o) { return this._d(await this.sb.from('relevos').insert(o).select().single()); }
   async iniciarCambio(o) { return this._d(await this.sb.from('cambios_vehiculo').insert(o).select().single()); }
   async estrellasDatos(desde, hasta) { return this._d(await this.sb.rpc('estrellas_datos', { p_desde: desde, p_hasta: hasta })) || []; }
+  async sitrackResumen() { return this._d(await this.sb.rpc('sitrack_resumen')) || []; }
+  async sitrackImportar(l) { const r = this._d(await this.sb.from('sitrack_lecturas').upsert(l, { onConflict: 'patente,fecha', ignoreDuplicates: true }).select('id')); return (r || []).length; }
   async avisoVisto(clase, id) { this._d(await this.sb.rpc('aviso_visto', { p_clase: clase || 'novedad', p_id: String(id) })); }
   // Se manda la hora de fin (el servidor pone la suya): un pedido sin datos no actualiza nada
   async terminarCambio(id, o) { return this._d(await this.sb.from('cambios_vehiculo').update({ fin: new Date().toISOString(), ...(o || {}) }).eq('id', id).select().single()); }
@@ -271,6 +273,17 @@ function demoCharlas(S) {
   const asistencias = [];
   charlas.filter(c => c.estado === 'realizada').forEach((c, k) => vs.forEach((v, i) => { if ((i + k) % 5 === 3) return; asistencias.push({ id: 'asi-' + uid(), charla_id: c.id, vehiculo_id: v.id, chofer_id: 'u-' + v.id, chofer_nombre: v.chofer_nombre, hora: new Date(new Date(c.fecha).getTime() + (i % 6) * 6e4 - 5 * 6e4).toISOString(), foto: i % 4 === 1 ? null : 'demo:asistencia', lat: DEMO_CENTRO[0], lng: DEMO_CENTRO[1], origen: i % 7 === 2 ? 'admin' : 'chofer', observaciones: i % 7 === 2 ? 'Firmó la planilla en papel' : '' }); }));
   return { charlas, asistencias };
+}
+// Lecturas de Sitrack del modo demo: dos por vehículo (hace 7 días y hoy); en una el GPS mide bastante más que los odómetros
+function demoSitrack(S) {
+  const out = [], pat = p => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  S.vehiculos.slice(0, 6).forEach((v, i) => {
+    const ts = S.turnos.filter(t => t.vehiculo_id === v.id && t.fin).sort((a, b) => a.fin.localeCompare(b.fin)); if (ts.length < 2) return;
+    const a = ts[0], b = ts[ts.length - 1], base = 100000 + i * 37000, kmGT = b.odo_fin - a.odo_fin;
+    out.push({ id: 'sit-a' + i, patente: pat(v.patente), holder: 'Demo - ' + v.patente, equipo: String(90000 + i), fecha: a.fin, odometro: base });
+    out.push({ id: 'sit-b' + i, patente: pat(v.patente), holder: 'Demo - ' + v.patente, equipo: String(90000 + i), fecha: b.fin, odometro: base + kmGT + (i === 1 ? 180 : i % 2 ? 3 : -4) });
+  });
+  return out;
 }
 // Empresas del modo demo (nombres inventados)
 function demoEmpresas() { return [['PLANTA NORTE', 1], ['LOGÍSTICA SUR', 2], ['FORESTAL CENTRO', 3]].map(([nombre, orden], i) => ({ id: 'emp-' + i, nombre, activo: true, orden })); }
@@ -453,6 +466,13 @@ class DemoDB {
     return (this.s.vehiculos.find(v => v.id === vid) || {}).chofer_nombre;
   }
   // Cambio de vehículo (demo): mismas reglas que el servidor
+  // Sitrack (demo): mismas cuentas que sitrack_resumen() del servidor
+  async sitrackResumen() {
+    const S = this.s, l = S.sitrack || (S.sitrack = demoSitrack(S)), pat = p => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const odoAl = (vid, h) => { const r = []; S.turnos.filter(t => t.vehiculo_id === vid).forEach(t => { if (t.inicio <= h) r.push([t.inicio, t.odo_ini]); if (t.fin && t.fin <= h) r.push([t.fin, t.odo_fin]); }); (S.usos || []).filter(u => u.vehiculo_id === vid).forEach(u => { if (u.inicio <= h) r.push([u.inicio, u.odo_ini]); if (u.fin && u.fin <= h) r.push([u.fin, u.odo_fin]); }); r.sort((a, b) => a[0].localeCompare(b[0])); const x = r.filter(z => z[1] <= 999999).pop(); return x ? x[1] : null; };
+    return clone(l.map(x => { const v = S.vehiculos.find(z => pat(z.patente) === x.patente); return { ...x, vehiculo_id: v ? v.id : null, odo_gt: v ? odoAl(v.id, x.fecha) : null }; }).sort((a, b) => a.patente.localeCompare(b.patente) || a.fecha.localeCompare(b.fecha)));
+  }
+  async sitrackImportar(l) { const S = this.s, L = S.sitrack || (S.sitrack = demoSitrack(S)); let n = 0; l.forEach(x => { if (!L.some(z => z.patente === x.patente && z.fecha === x.fecha)) { L.push({ id: 'sit-' + uid(), ...x }); n++; } }); this._save(); return n; }
   // Estrellas del mes (demo): mismos datos que estrellas_datos() del servidor
   async estrellasDatos(desde, hasta) {
     const S = this.s, s = await this.sesion(), D = new Date(desde), H = new Date(hasta), en = x => { if (!x) return false; const t = new Date(x); return t >= D && t < H; }, ahora = Date.now(), corte = new Date('2026-12-05T13:00:00Z'), sa = S.sinAcceso || [];
