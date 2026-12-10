@@ -116,7 +116,7 @@ function pantallaLogin(modo) {
       <label class="field"><span>Contraseña</span><input id="lpass" type="password" autocomplete="current-password"></label>`}
     <button class="big-btn" type="submit">Ingresar</button>
     <p class="err" id="lerr"></p>
-    <div class="login-foot">${A.db && A.db.demo ? 'Modo demo: PIN 1234 · <a href="#" id="salirDemo">salir del modo demo</a>' : 'GT Flota ' + VERSION}${window.GTAct ? GTAct.enlace() : ''}</div></form></div>`;
+    <div class="login-foot">${A.db && A.db.demo ? 'Modo demo: PIN 1234 · <a href="#" id="salirDemo">salir del modo demo</a>' : 'GT Flota ' + VERSION}${window.GTAct ? GTAct.enlace() : ''}</div>${certHTML('chico')}</form></div>`;
   document.querySelectorAll('.seg button').forEach(b => b.onclick = () => pantallaLogin(b.dataset.m));
   const sd = $('#salirDemo'); if (sd) sd.onclick = e => { e.preventDefault(); localStorage.removeItem('gtflota-modo'); if (location.hash === '#demo') history.replaceState(null, '', location.pathname); boot(); };
   $('#flog').onsubmit = async e => {
@@ -362,7 +362,7 @@ function renderChofer() {
       h += `<button class="big-btn alt" data-ch="comb">Cargar combustible</button><button class="big-btn alt" data-ch="tFin" ${cu || ad ? 'disabled' : ''}>Cerrar turno</button>${cu || ad ? `<p class="small muted">Para cerrar el turno, primero finalizá el ${ad ? 'viaje adicional' : 'viaje'} en curso.</p>` : ''}<button class="big-btn nov" data-ch="nov">Registrar novedad o emergencia</button>${(E.relevos || []).length ? '' : '<button class="big-btn alt relevo-btn" data-ch="rIni">Iniciar relevo</button>'}${A.perfil.cambio ? '' : '<button class="big-btn alt cambio-btn" data-ch="cvIni">Usar otro vehículo</button>'}${botonCharlas()}`;
     }
     h += `<h3 style="margin-top:18px">Hoy</h3>${it.map(i => `<div class="opt"><span>${i[1]}</span>${i[2]}</div>`).join('') || '<p class="muted small">Todavía no registraste nada hoy.</p>'}
-      <p class="small muted" style="margin-top:24px">${esc(v.chofer_nombre)} · GT Flota ${VERSION}${A.db.demo ? ' · modo demo' : ''}${window.GTAct ? GTAct.enlace() : ''}</p>`;
+      <p class="small muted" style="margin-top:24px">${esc(v.chofer_nombre)} · GT Flota ${VERSION}${A.db.demo ? ' · modo demo' : ''}${window.GTAct ? GTAct.enlace() : ''}</p>${certHTML('chico')}`;
   } else if (p === 'check') {
     const it = A.tmp.items || (A.tmp.items = {}), uc = E.ultimoCheck, u = E.cierre;
     const vencido = A.tmp.kps && u && Number(u.odo_fin) >= Number(A.tmp.kps);

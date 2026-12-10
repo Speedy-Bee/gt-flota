@@ -415,3 +415,22 @@ details.ficha-sec[open] summary{margin-bottom:10px}
 .ib-naranja{--c:#ff6600!important;--cbg:light-dark(#fff1e6,#35200d)!important;--ct:light-dark(#c24e00,#ffae70)!important}
 .ib-rosa{--c:#c2255c!important;--cbg:light-dark(#fdeef4,#331420)!important;--ct:light-dark(#a01d4c,#ff9cc0)!important}
 .ib-lila{--c:#6741d9!important;--cbg:light-dark(#f2eefe,#1f1638)!important;--ct:light-dark(#5233b8,#c3b2ff)!important}
+/* 1.4.3 · menú lateral en grupos desplegables */
+.side nav details.sgrp{border-bottom:1px solid var(--line)}
+.side nav details.sgrp:last-child{border-bottom:0}
+.side nav details.sgrp summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 9px;cursor:pointer;font-weight:700;font-size:14px;letter-spacing:.2px;color:var(--ink);border-radius:7px}
+.side nav details.sgrp summary::-webkit-details-marker{display:none}
+.side nav details.sgrp summary::after{content:"";width:7px;height:7px;border-right:2px solid var(--mut);border-bottom:2px solid var(--mut);transform:rotate(-45deg);transition:transform .15s;flex:none;margin-left:auto}
+.side nav details.sgrp[open] summary::after{transform:rotate(45deg)}
+.side nav details.sgrp summary:hover{background:var(--card2)}
+.side nav details.sgrp summary>span:first-child{flex:1}
+.side nav details.sgrp>button{padding-left:14px}
+.side nav details.sgrp[open]{padding-bottom:6px}
+@media(max-width:1000px){.side nav{display:block;overflow:visible}.side nav button{width:100%}}
+/* certificaciones */
+.cert{display:flex;flex-direction:column;align-items:center;gap:8px}
+.cert-t{font-size:12px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:var(--mut)}
+.cert-l{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:14px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 16px}
+.cert-l img{height:62px;width:auto;display:block}
+.pie-cert{padding:6px 14px 28px}
+.cert.chico{margin-top:14px}.cert.chico .cert-l{gap:10px;padding:8px 10px}.cert.chico .cert-l img{height:40px}

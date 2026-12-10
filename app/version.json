@@ -1,5 +1,5 @@
 {
- "publicado": "2026-12-10 14:45",
+ "publicado": "2026-12-10 15:02",
  "apk": {
   "version": "1.3.2",
   "codigo": 10302,
@@ -8,10 +8,10 @@
   "notas": "Ahora administración te responde las novedades y te llega el aviso."
  },
  "web": {
-  "version": "1.4.2",
+  "version": "1.4.3",
   "codigoMin": 10209,
-  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.4.2.zip",
-  "sha256": "3f46fd11f743731de0634aee5e195ab82fcc2e3c1332020e23bb8627179018cb",
-  "notas": "Comparación con Sitrack en el panel"
+  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.4.3.zip",
+  "sha256": "e93bc775d0ee4e3ea496a083da03d4c9e58f88f854678f7daf033c4fd326558b",
+  "notas": "Menú lateral por grupos y logos de certificación"
  }
 }

@@ -2,8 +2,11 @@
 /* GT Flota 1.0.0 · panel de administración */
 
 const ESC = ['0 – 3.000 km', '3.001 – 3.500 km', '3.501 – 4.000 km', '4.001 – 4.500 km', '4.501 – 5.000 km'], TOPE = [3000, 3500, 4000, 4500, 5000];
-const TABS = [['control', 'Control'], ['ficha', '🔍 Buscar'], ['estr', '⭐ Reconocimientos'], ['sitrack', '📡 Sitrack'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['fuera', 'Fuera de turno'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['adic', 'Viajes adicionales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['relev', 'Relevos'], ['camb', 'Cambios de vehículo'], ['charlas', 'Charlas de seguridad'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfge', 'Empresas'], ['cfgs', 'Servicios (config.)']];
+const TABS = [['control', 'Control'], ['ficha', '🔍 Buscar chofer o patente'], ['estr', '⭐ Reconocimientos'], ['sitrack', 'Sitrack (GPS)'], ['mapa', 'Mapa en vivo'], ['turnos', 'Turnos y km'], ['fuera', 'Fuera de turno'], ['checks', 'Checks pre-uso'], ['vales', 'Vales'], ['adic', 'Viajes adicionales'], ['comb', 'Combustible'], ['nov', 'Novedades'], ['relev', 'Relevos'], ['camb', 'Cambios de vehículo'], ['charlas', 'Charlas de seguridad'], ['serv', 'Servicios fijos'], ['liq', 'Liquidación Arauco'], ['tar', 'Tarifario'], ['inf', 'Informes PDF'], ['cfgv', 'Vehículos y choferes'], ['cfgr', 'Recorridos'], ['cfge', 'Empresas'], ['cfgs', 'Servicios (config.)']];
 const GRUPOS = { op: ['control', 'ficha', 'estr', 'sitrack', 'mapa', 'turnos', 'fuera', 'checks', 'vales', 'adic', 'comb', 'nov', 'relev', 'camb', 'charlas'], cli: ['serv', 'liq', 'tar'], inf: ['inf'], cfg: ['cfgv', 'cfgr', 'cfge', 'cfgs'] };
+// Menú lateral en grupos desplegables
+const SECCIONES = [['vivo', '📡 En tiempo real', ['control', 'mapa', 'sitrack']], ['oper', '🚗 Operación', ['turnos', 'fuera', 'checks', 'vales', 'adic', 'comb', 'nov']],
+  ['chof', '👤 Choferes', ['ficha', 'relev', 'camb', 'charlas', 'estr']], ['cli', '🏢 Clientes', ['serv', 'liq', 'tar']], ['inf', '📄 Informes', ['inf']], ['cfg', '⚙️ Configuración', ['cfgv', 'cfgr', 'cfge', 'cfgs']]];
 const mesActual = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1); };
 const rangoMes = m => { const [y, mm] = m.split('-').map(Number); return [new Date(y, mm - 1, 1), new Date(y, mm, 1)]; };
 const nombreMes = m => { const [y, mm] = m.split('-').map(Number); return new Date(y, mm - 1, 1).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }); };
@@ -118,7 +121,8 @@ async function iniciarPanel() {
   <section class="band"><div class="shell">
     <aside class="side"><div class="card"><div class="side-h">Panel de control</div><nav id="sidenav" aria-label="Secciones"></nav></div></aside>
     <div class="main">${A.db.demo ? '<p class="demo-note">Modo demo: datos de ejemplo guardados en este navegador.</p>' : ''}<div id="pane"></div></div>
-  </div></section>`;
+  </div></section>
+  <footer class="pie-cert">${certHTML()}</footer>`;
   $('#btnSalir').onclick = () => { clearInterval(A.relojT); salir(); };
   // Radio GT Flota desactivada (1.4.1): no se usa
   const tick = () => { const d = new Date(), c = $('#clock'); if (c) c.textContent = fFechaL(d) + ' ' + fHora(d); }; tick(); clearInterval(A.relojT); A.relojT = setInterval(tick, 30000);
@@ -159,7 +163,10 @@ function cuentas() {
 function renderPanel() {
   if (A.tab !== 'mapa' && A.map) { A.map.remove(); A.map = null; A.mk = {}; }
   const cn = cuentas(), lab = k => TABS.find(t => t[0] === k)[1], badge = k => `<span class="cnt ${cn[k][1] && cn[k][0] ? cn[k][1] : ''}">${cn[k][0] === '' ? '·' : cn[k][0]}</span>`;
-  $('#sidenav').innerHTML = TABS.map(([k, l]) => `<button data-go="${k}" aria-current="${A.tab === k}">${badge(k)}${l}</button>`).join('');
+  const abiertos = (() => { try { return JSON.parse(localStorage.getItem('gtflota-side') || 'null') || { vivo: true }; } catch (e) { return { vivo: true }; } })();
+  $('#sidenav').innerHTML = SECCIONES.map(([s, t, ks]) => { const roj = ks.reduce((a, k) => a + (cn[k] && cn[k][1] === 'r' ? Number(cn[k][0]) || 0 : 0), 0), dentro = ks.includes(A.tab);
+    return `<details class="sgrp" data-s="${s}"${dentro || abiertos[s] ? ' open' : ''}><summary><span>${t}</span>${roj ? `<span class="cnt r">${roj}</span>` : ''}</summary>${ks.map(k => `<button data-go="${k}" aria-current="${A.tab === k}">${badge(k)}${lab(k)}</button>`).join('')}</details>`; }).join('');
+  $('#sidenav').querySelectorAll('details.sgrp').forEach(d => d.addEventListener('toggle', () => { const o = {}; $('#sidenav').querySelectorAll('details.sgrp').forEach(x => o[x.dataset.s] = x.open); try { localStorage.setItem('gtflota-side', JSON.stringify(o)); } catch (e) { } }));
   document.querySelectorAll('.dd .menu').forEach(m => m.innerHTML = GRUPOS[m.dataset.g].map(k => `<button data-go="${k}"><span>${lab(k)}</span>${badge(k)}</button>`).join(''));
   $('#mes').value = A.mes;
   const f = { control: pControl, mapa: pMapa, turnos: pTurnos, fuera: pFuera, checks: pChecks, vales: pVales, adic: pAdic, relev: pRelevos, camb: pCambios, radio: pRadio, charlas: pCharlas, comb: pComb, nov: pNov, serv: pServ, liq: pLiq, tar: pTar, inf: pInf, cfgv: pCfgV, cfgr: pCfgR, cfge: pCfgE, ficha: pFicha, estr: pEstr, sitrack: pSitrack, cfgs: pCfgS }[A.tab];
