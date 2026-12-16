@@ -477,3 +477,6 @@ details.ficha-sec[open] summary{margin-bottom:10px}
 .ef-k{color:var(--mut);font-size:12px;font-weight:700;text-transform:uppercase;padding-top:2px}
 .ef .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 @media (max-width:520px){.ef-l{grid-template-columns:1fr;gap:0}}
+#pane .chips .cie-z{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;min-height:40px;cursor:default;border-color:var(--blue);background:var(--blue2)}
+#pane .chips .cie-z b{background:var(--blue);color:#fff;border-radius:999px;padding:0 8px;font-size:13px}
+#pane .chips .cie-z.libre{border-color:#e8590c}
