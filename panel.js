@@ -190,15 +190,7 @@ const alertaHTML = a => `<div class="alert t-${a.t}">${a.vid ? PLATE(V(a.vid).pa
 function pControl() {
   const D = A.per, st = Object.values(stats(D)), al = alertas(D), au = st.filter(o => o.auto);
   const kmO = au.reduce((a, o) => a + o.kmO, 0), kmV = au.reduce((a, o) => a + o.kmV, 0), gap = st.reduce((a, o) => a + o.gap, 0), gaps = st.reduce((a, o) => a + o.gaps, 0), lt = st.reduce((a, o) => a + o.lt, 0);
-  const hoy = diaKey(new Date());
-  const flota = A.cat.vehiculos.filter(v => v.activo).map(v => {
-    const t = D.turnos.find(t => t.vehiculo_id === v.id && !t.fin), vc = D.vales.find(x => x.vehiculo_id === v.id && !x.fin), u = A.ubic[v.id];
-    let e, cl;
-    const uso = D.usos.find(x => x.vehiculo_id === v.id && !x.fin), adc = D.adicionales.find(x => x.vehiculo_id === v.id && !x.fin);
-    if (adc) { e = 'Viaje adicional: ' + adc.cliente; cl = 'b'; } else if (vc) { e = 'En viaje: ' + vc.descripcion; cl = 'b'; } else if (uso) { e = 'Fuera de turno: ' + usoMotivo(uso.motivo).toLowerCase(); cl = 'a'; } else if (t) { e = 'En turno desde ' + fHora(t.inicio); cl = 'p'; }
-    else { const c = (D.txv[v.id] || []).filter(x => x.fin && diaKey(x.fin) === hoy).pop(); e = c ? 'Turno cerrado ' + fHora(c.fin) : 'Sin turno hoy'; cl = c ? 'ok' : 'g'; }
-    return `<tr><td>${PLATE(v.patente)}</td><td>${esc(v.chofer_nombre)}<div class="small muted">${esc(v.modelo)}</div></td><td><span class="tag ${cl}">${esc(e)}</span>${u && (t || vc || uso) ? `<div class="small muted">GPS ${hace(u.actualizado)}</div>` : ''}</td></tr>`;
-  }).join('');
+  const flota = estadoFlota(D);
   return `<h2>Control · ${esc(nombreMes(A.mes))}</h2>
   <div class="kpis">
     <div class="kpi"><span class="small muted">Km reales (odómetro, autos)</span><b>${nf(kmO)}</b><span class="small muted">En vales: ${nf(kmV)}${kmV ? ` (${kmO >= kmV ? '+' : ''}${nf((kmO / kmV - 1) * 100, 1)} %)` : ''}</span></div>
@@ -207,7 +199,43 @@ function pControl() {
     <div class="kpi ${al.length ? 'w' : ''}"><span class="small muted">Alertas para revisar</span><b>${al.length}</b><span class="small muted">Odómetro, combustible y fotos</span></div>
   </div>
   <div class="cols"><div class="box"><h3>Alertas</h3>${al.map(alertaHTML).join('') || '<p class="empty">No hay alertas pendientes.</p>'}</div>
-  <div class="box"><h3>Estado de la flota</h3><div class="scroll"><table><tbody>${flota || '<tr><td class="empty">Todavía no hay vehículos cargados. Agregalos en Configuración → Vehículos y choferes.</td></tr>'}</tbody></table></div></div></div>`;
+  <div class="box"><h3>Estado de la flota · en turno ahora (${flota.n})</h3>${flota.html || '<p class="empty">No hay nadie en turno en este momento.</p>'}</div></div>`;
+}
+
+/* Estado de la flota: solo los vehículos con un turno abierto, con lo que está haciendo cada uno */
+const durTxt = d => { const m = Math.max(0, Math.round((Date.now() - new Date(d)) / 6e4)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + m % 60 + ' min' : ''); };
+const paxTxt = p => { const n = Array.isArray(p) ? p.length : Number(p) || 0; return n ? ` · ${n} ${n === 1 ? 'pasajero' : 'pasajeros'}` : ''; };
+function estadoFlota(D) {
+  const abiertos = D.turnos.filter(t => !t.fin).sort((a, b) => a.inicio.localeCompare(b.inicio));
+  const html = abiertos.map(t => {
+    const v = V(t.vehiculo_id), u = A.ubic[t.vehiculo_id], ini = new Date(t.inicio);
+    const desde = x => new Date(x) >= ini, del = l => (l || []).filter(x => x.vehiculo_id === t.vehiculo_id);
+    const vc = del(D.vales).find(x => !x.fin), adc = del(D.adicionales).find(x => !x.fin), rel = (D.relevos || []).find(r => r.vehiculo_id === t.vehiculo_id && !r.fin);
+    const vales = (D.vxt[t.id] || del(D.vales).filter(x => desde(x.inicio))).filter(x => x.fin), ult = vales.slice().sort((a, b) => a.fin.localeCompare(b.fin)).pop();
+    const adics = del(D.adicionales).filter(x => x.fin && desde(x.inicio)), marcas = del(D.marcas).filter(x => desde(x.hora)), um = marcas[marcas.length - 1];
+    const cargas = del(D.cargas).filter(x => desde(x.hora)), novs = del(D.novedades).filter(n => desde(n.hora) && !n.revisada), ck = D.cxt[t.id];
+    const kmV = vales.reduce((a, x) => a + Number(x.km || 0), 0);
+    // qué está haciendo ahora
+    let tag, cl, ahora;
+    if (adc) { tag = 'Viaje adicional'; cl = 'ad'; ahora = `<b>${esc(adc.cliente)}</b>: ${esc(adc.origen || '')}${adc.destino ? ' → ' + esc(adc.destino) : ''}${paxTxt(adc.pasajeros)} · desde las ${fHora(adc.inicio)} (${durTxt(adc.inicio)})`; }
+    else if (vc) { tag = 'En viaje'; cl = 'b'; ahora = `<b>${esc(vc.descripcion)}</b>${vc.empresa ? ' · ' + esc(vc.empresa) : ''}${Number(vc.km) > 0 ? ' · ' + nf(vc.km) + ' km' : ''}${paxTxt(vc.pasajeros)} · desde las ${fHora(vc.inicio)} (${durTxt(vc.inicio)})`; }
+    else { tag = 'Disponible'; cl = 'ok'; ahora = ult ? `Sin viaje en curso. El último (${esc(ult.descripcion)}) terminó a las ${fHora(ult.fin)}, hace ${durTxt(ult.fin)}.` : 'Todavía no hizo ningún viaje en este turno.'; }
+    const linea = (k, x) => x ? `<div class="ef-l"><span class="ef-k">${k}</span><span>${x}</span></div>` : '';
+    const gps = u ? (() => { const [c, txt] = estadoUbic(u); return `<span class="tag ${c === '' ? 'ok' : c === 'amb' ? 'a' : 'g'}">${esc(txt)}</span>${c === '' && u.velocidad != null ? ' ' + nf(u.velocidad) + ' km/h' : ''}`; })() : '<span class="muted">Sin datos</span>';
+    const chofer = rel ? rel.relevante_nombre : CH(t);
+    const orden = adc ? 0 : vc ? 1 : 2;
+    return [orden, t.inicio, `<div class="ef${novs.some(n => n.emergencia) ? ' em' : ''}">
+      <div class="ef-h">${PLATE(v.patente)}<div class="ef-n"><b>${esc(chofer)}</b><span class="small muted">${esc(v.modelo || '')}${rel ? ` · reemplaza a ${esc(rel.relevado_nombre)}` : ''}</span></div><span class="tag ${cl}">${tag}</span></div>
+      ${linea('Ahora', ahora)}
+      ${linea('Turno', `Desde las ${fHora(t.inicio)} (${durTxt(t.inicio)}) · odómetro inicial ${nf(t.odo_ini)} · ${vales.length} ${vales.length === 1 ? 'viaje' : 'viajes'}${kmV ? ` (${nf(kmV)} km)` : ''}${adics.length ? ` · ${adics.length} ${adics.length === 1 ? 'adicional' : 'adicionales'}` : ''}`)}
+      ${linea('Servicios', um ? `${marcas.length} ${marcas.length === 1 ? 'marca' : 'marcas'}; la última: ${esc(um.tipo || '')} ${esc((SV(um.servicio_id) || {}).empresa || um.tramo || '')} a las ${fHora(um.hora)}` : '')}
+      ${linea('Combustible', cargas.length ? cargas.map(c => `${nf(c.litros, 1)} L a las ${fHora(c.hora)}`).join(' · ') : '')}
+      ${linea('Novedades', novs.length ? novs.map(n => `<span class="tag ${n.emergencia ? 'em' : 'a'}">${esc(novTipo(n.tipo))}</span>`).join(' ') : '')}
+      ${linea('Estado', `Check ${ck ? (ck.no_cumple ? `<span class="tag w">${ck.no_cumple} no cumple</span>` : '<span class="tag ok">OK</span>') : '<span class="tag a">sin cargar</span>'} · GPS ${gps}`)}
+      <div class="acts"><button class="btn sm" data-a="verTurno" data-id="${t.id}">Ver turno</button>${novs.map(n => `<button class="btn sm" data-a="verNov" data-id="${n.id}">Ver novedad</button>`).join('')}${ck ? `<button class="btn sm" data-a="verCheck" data-id="${ck.id}">Ver check</button>` : ''}<button class="btn sm" data-a="verEnMapa" data-id="${t.vehiculo_id}">Ver en el mapa</button></div>
+    </div>`];
+  }).sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1])).map(x => x[2]).join('');
+  return { n: abiertos.length, html };
 }
 
 /* ---------- mapa en vivo ---------- */
@@ -798,6 +826,7 @@ const accPanel = {
   mas: () => { A.lim += 100; renderPanel(); },
   base: d => { A.base = d.b; localStorage.setItem('gtflota-base', d.b); renderPanel(); },
   abrirSitrack: () => abrirSitrack(),
+  verEnMapa: d => { A.tab = 'mapa'; A.selVeh = d.id; try { localStorage.setItem('gtflota-tab', 'mapa'); } catch (e) { } renderPanel(); window.scrollTo(0, 0); setTimeout(() => accPanel.mapVeh(d), 500); },
   mapVeh: d => { A.selVeh = d.id; const u = A.ubic[d.id]; mapaLista(); if (u && A.map) { A.map.setView([u.lat, u.lng], 15); A.mk[d.id] && A.mk[d.id].openPopup(); } else toast('Este vehículo todavía no envió su ubicación.'); },
   recorridoHoy: d => recorridoHoy(d.id),
   aplicarPct: () => { const p = parseFloat(String($('#tpct').value).replace(',', '.')); if (!(p > -50 && p < 200 && p)) { toast('Ingresá un porcentaje válido.'); return; } guardarTarCampos(); const L = A.cat.tarifas.slice().sort((a, b) => b.desde.localeCompare(a.desde)), c = L[0], f = 1 + p / 100, r2 = x => Math.round(x * f * 100) / 100; A.tarEdit = { ...c, km: c.km.map(r2), hn: r2(c.hn), h50: r2(c.h50), h100: r2(c.h100), celulosa: r2(c.celulosa), piray: r2(c.piray), gestion: r2(c.gestion) }; renderPanel(); toast('Revisá los valores y guardá la nueva versión.'); },

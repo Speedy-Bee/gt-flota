@@ -1,5 +1,5 @@
 {
- "publicado": "2026-12-15 16:34",
+ "publicado": "2026-12-16 10:58",
  "apk": {
   "version": "1.3.2",
   "codigo": 10302,
@@ -8,10 +8,10 @@
   "notas": "Ahora administración te responde las novedades y te llega el aviso."
  },
  "web": {
-  "version": "1.4.8",
+  "version": "1.4.9",
   "codigoMin": 10209,
-  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.4.8.zip",
-  "sha256": "16eebe998424a5d63b3ac32cdaf53b7dbeba2798a55ae468403a93ed066b57cf",
-  "notas": "Nueva animación de inicio"
+  "url": "https://speedy-bee.github.io/gt-flota/app/web-1.4.9.zip",
+  "sha256": "b861a19ece19ec38603f5ef390b04e45bde617fa415cd0f1fb13f40b6e400502",
+  "notas": "Estado de la flota: solo quienes están en turno, con más detalle"
  }
 }
